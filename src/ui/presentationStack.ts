@@ -78,6 +78,21 @@ export function pairLayerKey(spread: SingleLeafSpread): string {
   return `pair:${spread.left}:${spread.right ?? "-"}`;
 }
 
+function findExitIndex(
+  book: Book,
+  start: number,
+  direction: 1 | -1,
+  peek: (index: number) => SingleLeafSpread | null | undefined,
+): number {
+  let at = start;
+  for (let step = 0; at >= 0 && step < PARK_SEARCH_LIMIT; step++) {
+    const spread = peek(at);
+    if (!spread) return at;
+    at = nextLinearIndex(book, direction === 1 ? spread.right ?? spread.left : spread.left, direction);
+  }
+  return -1;
+}
+
 /** 连续成段的并排组最多向后找这么多组来定普通视图的停靠章。 */
 const PARK_SEARCH_LIMIT = 16;
 /** 当前组之后最多常驻这么多组（前置彩页/短章段通常不超过这个数）。 */
@@ -192,18 +207,9 @@ export function planPresentationLayers(
   const prevPair = prevIndex >= 0 ? peek(prevIndex) ?? null : null;
   const warm = resident?.warmDirection ?? 0;
   const adjacent = warm === 1 ? nextPair : warm === -1 ? prevPair : null;
-  let exitIndex = -1;
-  if (warm && (current || adjacent)) {
-    let at = warm === 1 ? nextIndex : prevIndex;
-    for (let step = 0; at >= 0 && step < PARK_SEARCH_LIMIT; step++) {
-      const spread = peek(at);
-      if (!spread) {
-        exitIndex = at;
-        break;
-      }
-      at = nextLinearIndex(book, warm === 1 ? spread.right ?? spread.left : spread.left, warm);
-    }
-  }
+  const exitIndex = warm && (current || adjacent)
+    ? findExitIndex(book, warm === 1 ? nextIndex : prevIndex, warm, peek)
+    : -1;
 
   // 显示并排组时，普通视图停在这一段并排组之后的第一个普通章（向后读完前置章节时直接接上）。
   let parked = spineIndex;
@@ -263,6 +269,51 @@ export function planPresentationLayers(
     } else if (!exitLayer) {
       exitLayer = { key: uniquePagedLayerKey(preferred, layers), kind: "paged", spineIndex: exitIndex, role: "standby", edge: exitEdge };
       layers.unshift(exitLayer);
+    }
+  }
+
+  // In flip/curl (`overlayPairWindow`), retain already-resident standby paged exit
+  // layers on the opposite side of adjacent pair runs so toggling `warmDirection`
+  // (+1 <-> -1) on an ordinary or paired chapter never unmounts & remounts standby
+  // chapters (bounded to at most 1 standby exit per direction; collapses when
+  // `overlayPairWindow` is false or once outside the pair neighborhood).
+  if (resident?.overlayPairWindow && resident.previous?.length) {
+    for (const dir of [1, -1] as const) {
+      if (dir === warm) continue;
+      if (!current && !(dir === 1 ? nextPair : prevPair)) continue;
+      const targetIndex = findExitIndex(book, dir === 1 ? nextIndex : prevIndex, dir, peek);
+      if (targetIndex < 0 || targetIndex === spineIndex || peek(targetIndex) !== null) continue;
+      const edge: "start" | "end" = dir === -1 ? "end" : "start";
+      const previousExit = resident.previous.find(
+        (layer) =>
+          layer.kind === "paged" &&
+          layer.role === "standby" &&
+          layer.spineIndex === targetIndex &&
+          layer.edge === edge,
+      );
+      if (!previousExit) continue;
+      const existing = layers.find(
+        (layer) =>
+          layer.kind === "paged" &&
+          layer.role === "standby" &&
+          layer.spineIndex === targetIndex &&
+          layer.edge === edge,
+      );
+      if (existing) {
+        if (existing.key !== previousExit.key && !layers.some((layer) => layer !== existing && layer.key === previousExit.key)) {
+          if (nextPagedKey === existing.key) nextPagedKey = previousExit.key;
+          if (prevPagedKey === existing.key) prevPagedKey = previousExit.key;
+          existing.key = previousExit.key;
+        }
+        continue;
+      }
+      layers.unshift({
+        key: uniquePagedLayerKey(previousExit.key, layers),
+        kind: "paged",
+        spineIndex: targetIndex,
+        role: "standby",
+        edge,
+      });
     }
   }
 

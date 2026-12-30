@@ -67,6 +67,43 @@ const SKIP_TAGS = new Set([
 ]);
 
 const CULL_MARGIN = 8;
+const SUBTREE_CULL_MARGIN = 64;
+
+const FLOW_LEAF_CULL_TAGS = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "TR",
+  "FIGURE",
+  "FIGCAPTION",
+  "DT",
+  "DD",
+  "HR",
+  "BR",
+  "ASIDE",
+  "HEADER",
+  "FOOTER",
+]);
+
+const FLOW_CONTAINER_CULL_TAGS = new Set([
+  "DIV",
+  "SECTION",
+  "ARTICLE",
+  "UL",
+  "OL",
+  "DL",
+  "TABLE",
+  "TBODY",
+  "THEAD",
+  "TFOOT",
+]);
 const VERTICAL_ROTATE_CJK_RE = /[「」『』（）［］｛｝〈〉《》【】〔〕—―…‥ー～\-–]/u;
 const ASCII_PRINTABLE_RE = /^[!-~]$/;
 const CORNER_PUNCT_RE = /^[、。，．]$/;
@@ -117,11 +154,21 @@ function toBoxRect(
   const { width, height } = rect;
   if (!(width > 0.1 && height > 0.1)) return null;
   const { left, top } = rect;
+  const right = rect.right ?? left + width;
+  const bottom = rect.bottom ?? top + height;
+  if (
+    !Number.isFinite(left) ||
+    !Number.isFinite(top) ||
+    !Number.isFinite(right) ||
+    !Number.isFinite(bottom)
+  ) {
+    return null;
+  }
   return {
     left,
     top,
-    right: rect.right ?? left + width,
-    bottom: rect.bottom ?? top + height,
+    right,
+    bottom,
     width,
     height,
   };
@@ -201,8 +248,7 @@ function isSingleVisualLine(rects: readonly BoxRect[], maxInlineGap: number): bo
   return true;
 }
 
-function hasTemporaryOverlayMarker(el: Element): boolean {
-  const tag = el.tagName?.toUpperCase() ?? "";
+function hasTemporaryOverlayMarker(el: Element, tag = el.tagName?.toUpperCase() ?? ""): boolean {
   if (SKIP_TAGS.has(tag)) return true;
   if (tag.startsWith("EPUB-FLIP-") || tag.startsWith("EPUB-COVER-")) return true;
   if (
@@ -990,23 +1036,26 @@ function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void
       if (lineStart >= len) break;
     }
 
-    probeRange.setStart(textNode, lineStart);
-    probeRange.setEnd(textNode, len);
-    const tailRects = getRangeRects(probeRange);
-    let lineEnd: number;
-    let lineRects: BoxRect[];
+    let lineEnd = len;
+    let lineRects: BoxRect[] | null = null;
 
-    if (tailRects.length === 0) {
-      break;
+    if (lineStart > 0) {
+      probeRange.setStart(textNode, lineStart);
+      probeRange.setEnd(textNode, len);
+      const tailRects = getRangeRects(probeRange);
+      if (tailRects.length === 0) {
+        break;
+      }
+      const tailBox = unionRects(tailRects);
+      if (!tailBox || !isRectVisible(tailBox, shiftX, contentWidth, contentHeight)) {
+        break;
+      }
+      if (isSingleVisualLine(tailRects, maxInlineGap)) {
+        lineRects = tailRects;
+      }
     }
-    const tailBox = unionRects(tailRects);
-    if (!tailBox || !isRectVisible(tailBox, shiftX, contentWidth, contentHeight)) {
-      break;
-    }
-    if (isSingleVisualLine(tailRects, maxInlineGap)) {
-      lineEnd = len;
-      lineRects = tailRects;
-    } else {
+
+    if (!lineRects) {
       let lo = lineStart + 1;
       let hi = len - 1;
       let bestEnd = lineStart + 1;
@@ -1062,6 +1111,43 @@ function paintTextNode(textNode: Text, cs: ExtendedStyle, p: PaintContext): void
   }
 }
 
+function hasUnsafeInlinePositionOrTransform(el: Element, htmlEl: HTMLElement): boolean {
+  const style = htmlEl.style;
+  if (!style) return false;
+  if (typeof el.hasAttribute === "function" && !el.hasAttribute("style") && !style.position && !style.transform) {
+    return false;
+  }
+  const rawPos = style.position || style.getPropertyValue?.("position") || "";
+  const pos = rawPos.trim().toLowerCase();
+  if (pos === "fixed" || pos === "absolute" || pos === "sticky") return true;
+  const rawXform = style.transform || style.getPropertyValue?.("transform") || "";
+  const xform = rawXform.trim().toLowerCase();
+  return Boolean(xform && xform !== "none");
+}
+
+function canCullSubtreeBeforeStyle(
+  el: Element,
+  htmlEl: HTMLElement,
+  tag: string,
+  p: PaintContext,
+): boolean {
+  const isLeafFlow = FLOW_LEAF_CULL_TAGS.has(tag);
+  if (!isLeafFlow && !FLOW_CONTAINER_CULL_TAGS.has(tag)) return false;
+  if (typeof el.getBoundingClientRect !== "function") return false;
+  if (hasUnsafeInlinePositionOrTransform(el, htmlEl)) return false;
+
+  const rect = toBoxRect(el.getBoundingClientRect());
+  if (!rect) return false;
+
+  if (isLeafFlow) {
+    return !isRectVisible(rect, p.shiftX, p.contentWidth, p.contentHeight, SUBTREE_CULL_MARGIN);
+  }
+  return (
+    rect.right + p.shiftX < -SUBTREE_CULL_MARGIN ||
+    rect.left + p.shiftX > p.contentWidth + SUBTREE_CULL_MARGIN
+  );
+}
+
 function walkChildren(parent: Node, parentStyle: ExtendedStyle, p: PaintContext): void {
   const children = parent.childNodes;
   for (let i = 0; i < children.length; i++) {
@@ -1075,9 +1161,11 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, p: PaintContext)
     if (child.nodeType !== 1) continue;
 
     const el = child as Element;
-    if (hasTemporaryOverlayMarker(el)) continue;
+    const tag = el.tagName?.toUpperCase() ?? "";
+    if (hasTemporaryOverlayMarker(el, tag)) continue;
     const htmlEl = el as HTMLElement;
     if (htmlEl.style?.display === "none") continue;
+    if (canCullSubtreeBeforeStyle(el, htmlEl, tag, p)) continue;
 
     const cs = (p.win?.getComputedStyle?.(el) as ExtendedStyle | undefined) ?? parentStyle;
     if (cs.display === "none") continue;

@@ -529,6 +529,7 @@ export function usePresentationLayerSeam<TEpoch extends {
       mode,
       hasPhotoBackground: Boolean(p.hasPhotoBackground),
       idleGate,
+      allowDuringGesture: true,
       onWarmed: () => onSpreadReadyRef.current(),
     });
   }, [idleGate, spreadWarmer]);

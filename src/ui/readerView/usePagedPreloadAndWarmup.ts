@@ -24,7 +24,7 @@ import type { ChapterFillCoordinator, PaginatorSlot } from "../chapterFillCoordi
 import type { ChapterTrack } from "../chapterTrack";
 import type { JoinedSpreads } from "../joinedSpreads";
 import type { ChapterTurn } from "../chapterTurn";
-import { ChapterPreloadSchedule, NEAR_EDGE_IDLE_DELAY_MS } from "../chapterPreloadSchedule";
+import { ChapterPreloadSchedule } from "../chapterPreloadSchedule";
 import { ReadingWarmupPlan, backgroundPreparation } from "../readerWarmup";
 import type { TurnIntentBuffer } from "../turnIntent";
 import type { WheelHitSurface } from "../handoffTrace";
@@ -119,6 +119,8 @@ export interface UsePagedPreloadAndWarmupOptions {
   } | null>;
 }
 
+const INTRA_TEXTURE_WARM_DELAY_MS = 40;
+
 export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) {
   const {
     book,
@@ -172,7 +174,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       return;
     }
     if (idleGate.isBusy()) {
-      scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
+      scheduleCurlTextureWarmup();
       return;
     }
     const active = opts.activeSlotRef.current;
@@ -182,7 +184,14 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     const curPage = active.paginator.currentPage;
     const totalPages = active.paginator.pageCount;
     const isSpread = active.state.effectiveColumns === 2;
+    const motionMode = opts.turnMotionRef.current;
+    const dir: 1 | -1 = preloadSchedule.direction === -1 ? -1 : 1;
     const activeSpine = active.spineIndex;
+    const pushActivePage = (pageIndex: number): void => {
+      if (pageIndex >= 0 && pageIndex < totalPages) {
+        candidates.push({ slot: active, pageIndex });
+      }
+    };
     const pushReadySpare = (spineIdx: number): void => {
       if (spineIdx < 0 || spineIdx === activeSpine) return;
       const spare = opts.spareSlotsRef.current.find(
@@ -198,20 +207,20 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       candidates.push({ slot: spare, pageIndex: edgePage });
     };
 
-    if (isSpread) {
-      // 2-col spread needs both earlier and later faces (front + backside of the turning leaf).
-      candidates.push({ slot: active, pageIndex: curPage });
-      if (curPage + 1 < totalPages) candidates.push({ slot: active, pageIndex: curPage + 1 });
-      if (curPage > 0) candidates.push({ slot: active, pageIndex: curPage - 1 });
-      if (curPage === totalPages - 1) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
-      if (curPage === 0) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+    // Proactively warm in active reading direction (2-page lookahead + immediate opposite page +
+    // chapter-boundary spare) so rapid consecutive swipes always hit the GPU/ImageBitmap LRU.
+    if (isSpread || motionMode === "curl") pushActivePage(curPage);
+    pushActivePage(curPage + dir);
+    pushActivePage(curPage + 2 * dir);
+    pushActivePage(curPage - dir);
+    const nearForwardBoundary = totalPages > 0 && curPage >= totalPages - 2;
+    const nearBackwardBoundary = totalPages > 0 && curPage <= 1;
+    if (dir === 1) {
+      if (nearForwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
+      if (nearBackwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
     } else {
-      // 1-col portrait: active page is captured in <1ms by Native PixelCopy (and warmed behind
-      // the opening veil), while forward turns reveal the live next iframe directly. Only warm
-      // the immediate previous page/chapter for cold backward turns (already a 0ms GPU LRU hit
-      // when reached sequentially!).
-      if (curPage > 0) candidates.push({ slot: active, pageIndex: curPage - 1 });
-      else pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+      if (nearBackwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+      if (nearForwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
     }
     if (candidates.length === 0) return;
 
@@ -223,7 +232,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       controller.abort();
       if (curlWarmAbortRef.current === controller) curlWarmAbortRef.current = null;
       curlWarmRunningRef.current = false;
-      if (canWarmCurlTextures()) scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
+      if (canWarmCurlTextures()) scheduleCurlTextureWarmup();
     });
 
     void (async () => {
@@ -234,12 +243,19 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
           if (!paginator || !slot.ready || !paginator.isDisplayReady) continue;
           const source = paginator.getCurlSource(pageIndex);
           if (!source) continue;
-          const warmFn = opts.turnMotionRef.current === "flip" ? warmFlipPageSource : warmCurlPageSource;
-          await warmFn(slot.iframe, source, {
+          const warmOptions = {
             signal: controller.signal,
             hasPhotoBackground: opts.hasPhotoBackgroundRef.current,
             getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,
-          });
+          };
+          if (opts.turnMotionRef.current === "flip") {
+            await warmFlipPageSource(slot.iframe, source, {
+              ...warmOptions,
+              spreadSeam: isSpread,
+            });
+          } else {
+            await warmCurlPageSource(slot.iframe, source, warmOptions);
+          }
         }
       } catch {
         // Best-effort off-frame GPU warmup; transient failures leave fallback intact.
@@ -249,13 +265,13 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
         curlWarmRunningRef.current = false;
         if (curlWarmDirtyRef.current && !controller.signal.aborted && canWarmCurlTextures()) {
           curlWarmDirtyRef.current = false;
-          scheduleCurlTextureWarmup(40);
+          scheduleCurlTextureWarmup(INTRA_TEXTURE_WARM_DELAY_MS);
         }
       }
     })();
   };
 
-  function scheduleCurlTextureWarmup(delayMs = NEAR_EDGE_IDLE_DELAY_MS): void {
+  function scheduleCurlTextureWarmup(delayMs = INTRA_TEXTURE_WARM_DELAY_MS): void {
     idleGate.cancel(gateKeys.curlWarmTaskKey);
     if (!canWarmCurlTextures()) return;
     idleGate.scheduleWhenIdle(gateKeys.curlWarmTaskKey, runCurlTextureWarmup, {
@@ -386,7 +402,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
         opts.joinsRef.current?.sync();
         if (opts.joinsRef.current?.live(slot)) opts.onVisibleTargetsChangeRef.current?.();
         opts.seamOpsRef.current?.scheduleSeamPrewarm();
-        scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
+        scheduleCurlTextureWarmup();
       }
       queueAdjacentPreloads(150);
     })().finally(() => {
@@ -893,7 +909,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     if (opts.preloadAllowedRef.current && opts.latestRenderSettingsRef.current.readingMode !== "scroll") {
       queueAdjacentPreloads(500);
     }
-    scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
+    scheduleCurlTextureWarmup();
   };
 
   const cacheDepartingChapter = (slot: PaginatorSlot): void => {
@@ -1124,7 +1140,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       if (opts.tabSuspendedRef.current) return;
       opts.activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!opts.presentationStandbyRef.current);
       if (opts.preloadAllowedRef.current) queueAdjacentPreloads(250);
-      scheduleCurlTextureWarmup(NEAR_EDGE_IDLE_DELAY_MS);
+      scheduleCurlTextureWarmup();
     };
     document.addEventListener("visibilitychange", syncBackgroundPreparation);
     syncBackgroundPreparation();
@@ -1149,7 +1165,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     if (opts.preloadAllowedRef.current && !opts.presentationStandbyRef.current) {
       queueAdjacentPreloads(250);
     }
-    scheduleCurlTextureWarmup(40);
+    scheduleCurlTextureWarmup();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTabSuspended]);
 

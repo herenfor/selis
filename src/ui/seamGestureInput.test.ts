@@ -131,8 +131,8 @@ describe("continuous seam input", () => {
     h.promote();
     touch("touchmove", 320);
     touch("touchend", 300);
-    // installPagedSwipe deducts the 5px horizontal deadzone (400->320 => -80 + 5 = -75).
-    expect(h.previewCurrent).toHaveBeenCalledWith(-75);
+    // installPagedSwipe tapers deadzone to 0 by 24px so rawDx = -80 maps 1:1 to previewDx = -80.
+    expect(h.previewCurrent).toHaveBeenCalledWith(-80);
     expect(h.turnCurrent).toHaveBeenCalledExactlyOnceWith(1);
     cleanup();
   });

@@ -443,6 +443,87 @@ describe("PresentationSpreadWarmer", () => {
     idleGate.dispose();
   });
 
+  it("warmUrgent with allowDuringGesture runs immediately while host-gesture/swipe-preview are held, yielding only to layer-seam", async () => {
+    vi.useFakeTimers();
+    const idleGate = new InteractionIdleGate({ cooldownMs: 120 });
+    const warmed: string[] = [];
+    const started: string[] = [];
+    let inflightDeferred: ReturnType<typeof createDeferred<boolean>> | null = null;
+
+    const target = makeDummyTarget("cold-drag-pair");
+    const warmer = new PresentationSpreadWarmer({
+      hasCachedFlip: () => false,
+      warmFlip: (async (_iframe, _source, opts) => {
+        started.push("attempt");
+        if (started.length === 2) {
+          inflightDeferred = createDeferred<boolean>();
+          opts?.signal?.addEventListener("abort", () => inflightDeferred?.resolve(false), { once: true });
+          return await inflightDeferred.promise;
+        }
+        return true;
+      }) as PresentationSpreadWarmerDeps["warmFlip"],
+    });
+
+    // 1) Default (allowDuringGesture: false) stays blocked while "host-gesture" is held;
+    //    upgrading the same target with allowDuringGesture: true unblocks immediately mid-drag!
+    idleGate.beginHold("host-gesture");
+    idleGate.beginHold("swipe-preview");
+    warmer.warmUrgent(target, {
+      mode: "flip",
+      idleGate,
+      onWarmed: (key) => warmed.push(key),
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(started).toEqual([]);
+
+    warmer.warmUrgent(target, {
+      mode: "flip",
+      idleGate,
+      allowDuringGesture: true,
+      onWarmed: (key) => warmed.push(key),
+    });
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toEqual(["attempt"]);
+    expect(warmed).toEqual(["cold-drag-pair"]);
+
+    // 2) Active "layer-seam" hold alongside "host-gesture" blocks until "layer-seam" ends,
+    //    then resumes even while "host-gesture" stays held, and ignores new "swipe-preview" holds mid-warm.
+    warmed.length = 0;
+    const target2 = makeDummyTarget("seam-held-pair");
+    idleGate.beginHold("layer-seam");
+    warmer.warmUrgent(target2, {
+      mode: "flip",
+      idleGate,
+      allowDuringGesture: true,
+      onWarmed: (key) => warmed.push(key),
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(started).toHaveLength(1);
+
+    idleGate.endHold("layer-seam");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(started).toHaveLength(2);
+    expect(warmed).toEqual([]);
+
+    // Adding a gesture hold mid-warm does NOT abort the in-flight warm.
+    idleGate.endHold("swipe-preview", { cooldown: false });
+    idleGate.beginHold("swipe-preview");
+    await Promise.resolve();
+    expect(started).toHaveLength(2);
+
+    // Starting "layer-seam" mid-warm DOES abort/yield, and releasing "layer-seam" retries cleanly.
+    idleGate.beginHold("layer-seam");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(warmed).toEqual([]);
+
+    idleGate.endHold("layer-seam");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(started).toHaveLength(3);
+    expect(warmed).toEqual(["seam-held-pair"]);
+    idleGate.dispose();
+  });
+
   it("end-to-end Flip: warms pair <-> paged using shared resolveFlipAnchorIframe so createChapterSeamFullBleedFlip(cacheOnly: true) hits with zero sync raster", async () => {
     vi.stubGlobal("createImageBitmap", vi.fn(async (src: { width: number; height: number }) => ({
       width: src.width || 1200,

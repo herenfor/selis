@@ -33,6 +33,13 @@ export interface SpreadWarmUrgentOptions {
   readonly mode: SpreadWarmMode;
   readonly hasPhotoBackground?: boolean;
   readonly idleGate: InteractionIdleGate;
+  /**
+   * When true, only yields/waits for an active `"layer-seam"` hold rather than
+   * blocking on gesture holds (`"host-gesture"`, `"swipe-preview"`, etc.) so a
+   * cold boundary drag can warm its target spread mid-drag instead of stalling
+   * until `touchend`. Defaults to `false`.
+   */
+  readonly allowDuringGesture?: boolean;
   readonly onWarmed?: (key: string) => void;
 }
 
@@ -60,9 +67,55 @@ interface UrgentRunState {
   readonly key: string;
   readonly mode: SpreadWarmMode;
   readonly anchorIframe: HTMLIFrameElement;
+  readonly allowDuringGesture: boolean;
   readonly controller: AbortController;
   readonly done: Promise<void>;
   onWarmed?: (key: string) => void;
+}
+
+const LAYER_SEAM_HOLD_KEY = "layer-seam";
+const LAYER_SEAM_POLL_MS = 16;
+
+async function waitForLayerSeamRelease(
+  idleGate: InteractionIdleGate,
+  signal: AbortSignal,
+): Promise<void> {
+  while (idleGate.isHeld(LAYER_SEAM_HOLD_KEY)) {
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const innerController = new AbortController();
+      const cleanup = (): void => {
+        clearInterval(timer);
+        innerController.abort();
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      const onCheck = (): void => {
+        if (settled) return;
+        if (!idleGate.isHeld(LAYER_SEAM_HOLD_KEY)) {
+          settled = true;
+          cleanup();
+          resolve();
+        }
+      };
+      const timer = setInterval(onCheck, LAYER_SEAM_POLL_MS);
+      signal.addEventListener("abort", onAbort, { once: true });
+      // Race against waitForHandoff for 0ms wakeup when "layer-seam" is the sole active hold.
+      void idleGate.waitForHandoff(innerController.signal).then(onCheck, (err) => {
+        if (!settled && !innerController.signal.aborted) {
+          settled = true;
+          cleanup();
+          reject(err);
+        }
+      });
+    });
+  }
 }
 
 /**
@@ -256,13 +309,17 @@ export class PresentationSpreadWarmer {
     const anchor = resolveSpreadWarmAnchorIframe(target, opts.mode);
     if (!anchor) return;
 
-    // Reuse an equivalent in-flight urgent warm rather than aborting & restarting identical work.
+    const allowDuringGesture = opts.allowDuringGesture === true;
+
+    // Reuse an equivalent in-flight urgent warm rather than aborting & restarting identical work,
+    // unless a mid-drag caller upgrades a gesture-blocked run to `allowDuringGesture: true`.
     if (
       this.urgentRun &&
       !this.urgentRun.controller.signal.aborted &&
       this.urgentRun.key === target.key &&
       this.urgentRun.mode === opts.mode &&
-      this.urgentRun.anchorIframe === anchor
+      this.urgentRun.anchorIframe === anchor &&
+      (!allowDuringGesture || this.urgentRun.allowDuringGesture)
     ) {
       if (opts.onWarmed) this.urgentRun.onWarmed = opts.onWarmed;
       return;
@@ -284,17 +341,27 @@ export class PresentationSpreadWarmer {
       key: target.key,
       mode: opts.mode,
       anchorIframe: anchor,
+      allowDuringGesture,
       controller: new AbortController(),
       done,
       onWarmed: opts.onWarmed,
     };
     this.urgentRun = run;
 
+    const isBlocked = (): boolean =>
+      allowDuringGesture
+        ? opts.idleGate.isHeld(LAYER_SEAM_HOLD_KEY)
+        : opts.idleGate.isBusyForHandoff();
+
     void (async () => {
       try {
         while (this.urgentRun === run && !run.controller.signal.aborted) {
           try {
-            await opts.idleGate.waitForHandoff(run.controller.signal);
+            if (allowDuringGesture) {
+              await waitForLayerSeamRelease(opts.idleGate, run.controller.signal);
+            } else {
+              await opts.idleGate.waitForHandoff(run.controller.signal);
+            }
           } catch {
             return;
           }
@@ -310,13 +377,13 @@ export class PresentationSpreadWarmer {
           const onRunAbort = () => stepController.abort();
           run.controller.signal.addEventListener("abort", onRunAbort, { once: true });
           const unsubYield = opts.idleGate.subscribeYield(() => {
-            if (opts.idleGate.isBusyForHandoff()) stepController.abort();
+            if (isBlocked()) stepController.abort();
           });
 
           let outcome: "warmed" | "cached" | "yielded" | "failed" = "failed";
           try {
             outcome = await this.runExclusive(async () => {
-              if (this.urgentRun !== run || stepController.signal.aborted || opts.idleGate.isBusyForHandoff()) {
+              if (this.urgentRun !== run || stepController.signal.aborted || isBlocked()) {
                 return "yielded";
               }
               if (isSpreadWarmTargetCached(target, opts.mode, this.deps)) {

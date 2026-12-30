@@ -1,6 +1,13 @@
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import { createFullBleedFlipSurface, FlipViewportCapture } from "./bookFlipFullBleed";
-import { createFlipSurface, flipFrames, resolveFlipPlan, type FlipSurface } from "./bookFlipSurface";
+import {
+  createFlipSurface,
+  flipDragVisualProgress,
+  flipFrames,
+  invertFlipDragProgress,
+  resolveFlipPlan,
+  type FlipSurface,
+} from "./bookFlipSurface";
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
 import { readSnapPosition } from "./nativeSnapPosition";
 import type { InterruptResult, MotionSample, SettlePlan } from "./pageMotion";
@@ -19,9 +26,11 @@ export interface BookFlipPageMotionOptions extends PageOverlayOptions {
 
 interface Turn {
   surface: FlipSurface;
+  fullBleed: boolean;
   origin: number;
   target: number;
-  held: number;
+  /** Held visual progress in [0, 1] (0 = flat at origin, 1 = flat at target). */
+  heldVisual: number;
 }
 
 function progress(turn: Turn, position: number) {
@@ -86,17 +95,31 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
   read(): MotionSample {
     const turn = this.turn;
     if (!turn) return { position: this.options.read() };
-    if (!this.running.length) return { position: turn.held };
-    const p = turn.surface.read(progress(turn, turn.held));
-    return { position: turn.origin + p * (turn.target - turn.origin) };
+    const visualP = this.running.length
+      ? turn.surface.read(turn.heldVisual)
+      : turn.heldVisual;
+    const linearP = invertFlipDragProgress(visualP, this.options.columnsPerScreen >= 2);
+    return { position: turn.origin + linearP * (turn.target - turn.origin) };
   }
 
   interrupt(): InterruptResult {
-    const sample = this.read();
-    if (this.turn) this.hold(this.turn, sample.position);
+    const turn = this.turn;
+    if (!turn) {
+      this.cancel();
+      this.expedited = false;
+      return { kind: "held", sample: { position: this.options.read() } };
+    }
+    const visualP = this.running.length
+      ? turn.surface.read(turn.heldVisual)
+      : turn.heldVisual;
+    this.holdVisual(turn, visualP);
     this.cancel();
     this.expedited = false;
-    return { kind: "held", sample };
+    const linearP = invertFlipDragProgress(visualP, this.options.columnsPerScreen >= 2);
+    return {
+      kind: "held",
+      sample: { position: turn.origin + linearP * (turn.target - turn.origin) },
+    };
   }
 
   private cancel(): void {
@@ -105,10 +128,16 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     for (const animation of previous) animation.cancel();
   }
 
+  private holdVisual(turn: Turn, visualP: number): void {
+    const clamped = Math.min(1, Math.max(0, visualP));
+    turn.heldVisual = clamped;
+    turn.surface.paint(clamped);
+  }
+
   private hold(turn: Turn, position: number): void {
-    const p = progress(turn, position);
-    turn.held = turn.origin + (turn.target - turn.origin) * p;
-    turn.surface.paint(p);
+    const linearP = progress(turn, position);
+    const visualP = flipDragVisualProgress(linearP, this.options.columnsPerScreen >= 2);
+    this.holdVisual(turn, visualP);
   }
 
   private begin(current: number, destination: number): Turn | null {
@@ -122,7 +151,23 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     this.capture?.pause();
     const spread = columnsPerScreen >= 2;
     let surface = this.turn?.surface ?? null;
-    if (!surface) {
+    let isFullBleed = this.turn?.fullBleed ?? false;
+    let triedFullBleed = false;
+    if (surface) {
+      if (isFullBleed) {
+        triedFullBleed = true;
+        try {
+          surface.align(origin, target);
+        } catch {
+          surface.remove();
+          surface = null;
+          isFullBleed = false;
+        }
+      } else {
+        surface.align(origin, target);
+      }
+    }
+    if (!surface && !triedFullBleed) {
       const fullBleed = createFullBleedFlipSurface(
         { ...this.options, hasPhotoBackground: this.hasPhotoBackground },
         spread,
@@ -131,20 +176,19 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
         try {
           fullBleed.align(origin, target);
           surface = fullBleed;
+          isFullBleed = true;
         } catch {
           fullBleed.remove();
           surface = null;
         }
       }
-      if (!surface) {
-        surface = createFlipSurface(this.options, spread);
-        surface.align(origin, target);
-      }
-    } else {
+    }
+    if (!surface) {
+      surface = createFlipSurface(this.options, spread);
       surface.align(origin, target);
     }
-    const turn = this.turn = { surface, origin, target, held: origin };
-    this.hold(turn, origin);
+    const turn = this.turn = { surface, fullBleed: isFullBleed, origin, target, heldVisual: 0 };
+    this.holdVisual(turn, 0);
     return turn;
   }
 
@@ -196,8 +240,11 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
   private advance(turn: Turn, destination: number, plan: SettlePlan, done: () => void): void {
     const seam = this.crossing(turn, destination);
     const end = seam ?? destination;
-    const distance = Math.abs(end - turn.held);
-    const durationMs = seam === null ? plan.durationMs : plan.durationMs * distance / Math.abs(destination - turn.held);
+    const endVisual = progress(turn, end);
+    const span = Math.max(1, Math.abs(turn.target - turn.origin));
+    const heldPos = turn.origin + turn.heldVisual * (turn.target - turn.origin);
+    const distance = Math.abs(end - heldPos);
+    const durationMs = seam === null ? plan.durationMs : plan.durationMs * distance / Math.abs(destination - heldPos);
     const landed = () => {
       // Change both scroll offsets only at a flat frame. Never swap at 90 degrees.
       const next = seam !== null && this.begin(seam, destination);
@@ -209,21 +256,20 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
       }
     };
     if (distance < 0.5) return landed();
-    const span = Math.max(1, Math.abs(turn.target - turn.origin));
     const flipPlan = resolveFlipPlan(
       { ...plan, durationMs },
       {
-        tapFromRest: !this.dragged && seam === null && Math.abs(turn.held - turn.origin) <= 0.5,
+        tapFromRest: !this.dragged && seam === null && turn.heldVisual * span <= 0.5,
         spread: this.options.columnsPerScreen >= 2,
-        leafFraction: distance / span,
+        leafFraction: Math.abs(endVisual - turn.heldVisual),
       },
     );
-    const { samples, timing } = flipFrames(turn.held, end, flipPlan);
+    const { samples, timing } = flipFrames(turn.heldVisual, endVisual, flipPlan);
     const animations: Animation[] = [];
     this.setRunning(animations);
     for (const track of turn.surface.tracks) {
       const frames = samples.map(({ position, offset }) => ({
-        offset, [track.property]: track.value(progress(turn, position)),
+        offset, [track.property]: track.value(position),
       }));
       const animation = track.node.animate(frames, timing);
       animations.push(animation);
@@ -238,7 +284,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
     if (this.expedited) this.expediteLanding();
     void Promise.all(animations.map(a => a.finished)).then(() => {
       if (this.running !== animations) return;
-      this.hold(turn, end);
+      this.holdVisual(turn, endVisual);
       this.cancel();
       try { landed(); } catch (error) { this.fail(error); }
     }, error => {

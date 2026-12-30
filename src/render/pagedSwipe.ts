@@ -38,7 +38,7 @@ export interface PagedSwipeHandlers {
 }
 
 const HORIZONTAL_RATIO = 1.2;
-export const PAGED_SWIPE_INTENT_PX = 5;
+export const PAGED_SWIPE_INTENT_PX = 4;
 export const PAGED_SWIPE_THRESHOLD_PX = 24;
 /** 快速轻拂触发翻页或反向取消的最小离手速度（px/ms）。 */
 export const PAGED_SWIPE_FLICK_VELOCITY = 0.35;
@@ -51,6 +51,26 @@ const SUPPRESS_CLICK_RADIUS_PX = 24;
 export const PAGED_SWIPE_REVERSAL_PX = 48;
 
 const touchEventsConsumedBySwipe = new WeakSet<Event>();
+
+/**
+ * Smoothly tapers the initial horizontal lock deadzone over
+ * `[PAGED_SWIPE_INTENT_PX, PAGED_SWIPE_THRESHOLD_PX]` (`4px .. 24px`):
+ * - First lock frame (`|rawDx| === 4`) yields `±1px` (never `0`, preventing dropped frame-1 motion).
+ * - Beyond `24px` (`|rawDx| >= 24`), tracks the finger `1:1` (`previewDx === rawDx`) with zero permanent offset.
+ * - Reversing back toward/across `0` stays continuous and monotonic (`rawDx / 4` in `(0, 4)`, `rawDx` on opposite sign).
+ */
+function computePreviewDx(rawDx: number, deadzoneOffset: number): number {
+  if (deadzoneOffset === 0 || Math.sign(rawDx) !== Math.sign(deadzoneOffset)) {
+    return rawDx;
+  }
+  const abs = Math.abs(rawDx);
+  if (abs >= PAGED_SWIPE_THRESHOLD_PX) return rawDx;
+  if (abs < PAGED_SWIPE_INTENT_PX) {
+    return rawDx / PAGED_SWIPE_INTENT_PX;
+  }
+  const t = (abs - PAGED_SWIPE_INTENT_PX) / (PAGED_SWIPE_THRESHOLD_PX - PAGED_SWIPE_INTENT_PX);
+  return Math.sign(rawDx) * Math.max(1, abs - (1 - t) * PAGED_SWIPE_INTENT_PX);
+}
 
 /** 同目标上同时安装的 plainTap 用于判断当前触摸事件是否已被横向翻页手势独占。 */
 export function isTouchEventConsumedBySwipe(event: Event): boolean {
@@ -93,7 +113,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
   let startClientY = Number.NaN;
   /** 一旦跨过横向死区并锁定为横向拖拽，touchend 严禁再复查 HORIZONTAL_RATIO。 */
   let lockedHorizontal = false;
-  /** 首次跨过死区时记录的带符号死区偏移（±PAGED_SWIPE_INTENT_PX），使第 1 帧预览从 0px 平滑起步。 */
+  /** 首次跨过死区时记录的带符号死区偏移（±PAGED_SWIPE_INTENT_PX），在 [4px, 24px) 内线性衰减至 1:1 跟手。 */
   let deadzoneOffset = 0;
   let lastPreviewDx: number | null = null;
   let peakAbsDx = 0;
@@ -208,7 +228,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
         return;
       }
       if (event.cancelable) event.preventDefault();
-      const previewDx = rawDx - deadzoneOffset;
+      const previewDx = computePreviewDx(rawDx, deadzoneOffset);
       peakAbsDx = Math.max(peakAbsDx, Math.abs(previewDx));
       lastPreviewDx = previewDx;
       hint(touch);
@@ -235,7 +255,7 @@ export function installPagedSwipe(target: Document | HTMLElement, handlers: Page
         if (!stationaryLift) velocityTracker.addSample(rawDx, endTime);
       }
       const releaseVelocityPxPerMs = velocityTracker.velocity(endTime);
-      const previewDx = lockedHorizontal ? rawDx - deadzoneOffset : rawDx;
+      const previewDx = lockedHorizontal ? computePreviewDx(rawDx, deadzoneOffset) : rawDx;
       const dxSign = Math.sign(previewDx !== 0 ? previewDx : rawDx);
       const reversedByDistance = peakAbsDx - Math.abs(previewDx) > PAGED_SWIPE_REVERSAL_PX;
       const reversedByFlick =

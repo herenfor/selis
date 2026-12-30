@@ -505,41 +505,44 @@ export class FlipViewportCapture {
   }
 }
 
-function paintFlipFaceCanvas(
+type FlipFaceHalf = "full" | "left" | "right";
+
+function drawCroppedFace(
   canvas: HTMLCanvasElement,
-  page: CurlPageSource,
-  layout: SurfaceLayout,
-  fallbackIframe: HTMLIFrameElement,
-  paper: string,
-  cacheOnly = false,
+  source: CanvasImageSource & { readonly width: number; readonly height: number },
+  half: FlipFaceHalf,
+  fullW: number,
+  fullH: number,
 ): boolean {
-  const outerDoc = fallbackIframe.ownerDocument;
-  const pool = outerDoc ? getFlipSnapshotPool(outerDoc) : null;
-  const size = pixelSize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
-  if (canvas.width !== size.width || canvas.height !== size.height) {
-    canvas.width = size.width;
-    canvas.height = size.height;
+  const targetW = half === "full" ? fullW : Math.max(1, Math.round(fullW / 2));
+  if (canvas.width !== targetW || canvas.height !== fullH) {
+    canvas.width = targetW;
+    canvas.height = fullH;
   }
   const ctx = typeof canvas.getContext === "function"
     ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
     : null;
   if (!ctx) return false;
-
-  if (pool) {
-    const key = buildCurlTextureKey(pool.sessionEpoch, page, layout, page.companion);
-    const cached = pool.get(key);
-    if (cached) {
-      try {
-        ctx.drawImage(cached, 0, 0, canvas.width, canvas.height);
-        return true;
-      } catch {
-        // Fall through to synchronous rasterization if bitmap became detached.
-      }
-    }
+  if (half === "full") {
+    ctx.drawImage(source, 0, 0, targetW, fullH);
+    return true;
   }
+  const bmpW = source.width || fullW;
+  const bmpH = source.height || fullH;
+  const mid = Math.floor(bmpW / 2);
+  const srcX = half === "right" ? mid : 0;
+  const srcW = Math.max(1, half === "right" ? bmpW - mid : mid);
+  ctx.drawImage(source, srcX, 0, srcW, bmpH, 0, 0, targetW, fullH);
+  return true;
+}
 
-  if (cacheOnly) return false;
-
+function rasterizeSourceToCanvas(
+  canvas: HTMLCanvasElement,
+  page: CurlPageSource,
+  layout: SurfaceLayout,
+  fallbackIframe: HTMLIFrameElement,
+  paper: string,
+): boolean {
   const paintOne = (target: PageSource, lane?: 0 | 1, shift = 0): boolean => {
     const doc = target.viewer.ownerDocument;
     if (!doc || !target.viewer.isConnected) return false;
@@ -564,6 +567,68 @@ function paintFlipFaceCanvas(
   if (!paintOne(page, companion && (companion.lane === 0 ? 1 : 0))) return false;
   if (companion && !paintOne(companion, companion.lane, companion.shift)) return false;
   return true;
+}
+
+function paintFlipFaceCanvases(
+  targets: readonly { readonly canvas: HTMLCanvasElement; readonly half: FlipFaceHalf }[],
+  page: CurlPageSource,
+  layout: SurfaceLayout,
+  fallbackIframe: HTMLIFrameElement,
+  paper: string,
+  cacheOnly = false,
+): boolean {
+  const outerDoc = fallbackIframe.ownerDocument;
+  const pool = outerDoc ? getFlipSnapshotPool(outerDoc) : null;
+  const size = pixelSize(layout.rect.width, layout.rect.height, layout.dpr, DEFAULT_MAX_PIXELS);
+
+  if (pool) {
+    const key = buildCurlTextureKey(pool.sessionEpoch, page, layout, page.companion);
+    const cached = pool.get(key);
+    if (cached) {
+      try {
+        let allOk = true;
+        for (const target of targets) {
+          if (!drawCroppedFace(target.canvas, cached, target.half, size.width, size.height)) {
+            allOk = false;
+            break;
+          }
+        }
+        if (allOk) return true;
+      } catch {
+        // Fall through to synchronous rasterization if bitmap became detached.
+      }
+    }
+  }
+
+  if (cacheOnly) return false;
+
+  if (targets.length === 1 && targets[0].half === "full") {
+    const canvas = targets[0].canvas;
+    if (canvas.width !== size.width || canvas.height !== size.height) {
+      canvas.width = size.width;
+      canvas.height = size.height;
+    }
+    const ctx = typeof canvas.getContext === "function"
+      ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
+      : null;
+    if (!ctx) return false;
+    return rasterizeSourceToCanvas(canvas, page, layout, fallbackIframe, paper);
+  }
+
+  if (!outerDoc || typeof outerDoc.createElement !== "function") return false;
+  const scratch = outerDoc.createElement("canvas");
+  scratch.width = size.width;
+  scratch.height = size.height;
+  try {
+    if (!rasterizeSourceToCanvas(scratch, page, layout, fallbackIframe, paper)) return false;
+    for (const target of targets) {
+      if (!drawCroppedFace(target.canvas, scratch, target.half, size.width, size.height)) return false;
+    }
+    return true;
+  } finally {
+    scratch.width = 0;
+    scratch.height = 0;
+  }
 }
 
 interface FullBleedFlipDom {
@@ -593,6 +658,7 @@ function mountFullBleedFlipDom(
   target: FlipMountTarget,
   paper: string,
   spread: boolean,
+  mountImmediately = true,
 ): FullBleedFlipDom | null {
   const { host, width, height, fixed, left, top, zIndex } = target;
   const outerDoc = host.ownerDocument;
@@ -610,7 +676,7 @@ function mountFullBleedFlipDom(
 
   function makeFaceCanvas(parent: HTMLElement): HTMLCanvasElement {
     const canvas = outerDoc.createElement("canvas");
-    canvas.style.cssText = `display:block;position:absolute;top:0;left:0;width:${spread ? "200%" : "100%"};height:100%;pointer-events:none`;
+    canvas.style.cssText = "display:block;position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none";
     parent.appendChild(canvas);
     return canvas;
   }
@@ -628,6 +694,7 @@ function mountFullBleedFlipDom(
       height: `${height}px`,
       zIndex,
       overflow: "hidden",
+      contain: "strict",
       perspectiveOrigin: "center center",
       perspective: flipPerspective(width, spread),
     });
@@ -641,6 +708,7 @@ function mountFullBleedFlipDom(
       height: `${height}px`,
       zIndex,
       overflow: "hidden",
+      contain: "strict",
       perspectiveOrigin: "center center",
       perspective: flipPerspective(width, spread),
     });
@@ -652,6 +720,7 @@ function mountFullBleedFlipDom(
       height: "100%",
       zIndex,
       overflow: "hidden",
+      contain: "strict",
       perspectiveOrigin: "center center",
       perspective: flipPerspective(width, spread),
     });
@@ -661,29 +730,33 @@ function mountFullBleedFlipDom(
   let stationary: FullBleedFlipDom["stationary"] = null;
   if (spread) {
     const node = box("stationary", layer);
-    Object.assign(node.style, { overflow: "hidden", backgroundColor: paper, width: faceWidth, right: "auto" });
+    Object.assign(node.style, { overflow: "hidden", contain: "strict", backgroundColor: paper, width: faceWidth, right: "auto" });
     stationary = { node, canvas: makeFaceCanvas(node) };
   }
   const shadow = box("shadow", layer);
+  shadow.style.willChange = "opacity";
   const leaf = box("leaf", layer);
   Object.assign(leaf.style, { width: faceWidth, right: "auto", transformStyle: "preserve-3d", willChange: "transform" });
   const frontNode = box("front", leaf);
-  Object.assign(frontNode.style, { overflow: "hidden", backgroundColor: paper, backfaceVisibility: "hidden" });
+  Object.assign(frontNode.style, { overflow: "hidden", contain: "strict", backgroundColor: paper, backfaceVisibility: "hidden" });
   const frontCanvas = makeFaceCanvas(frontNode);
   const light = box("light", frontNode);
+  light.style.willChange = "opacity";
 
   const back = box("back", leaf);
   Object.assign(back.style, {
     overflow: "hidden",
+    contain: "strict",
     backgroundColor: spread ? paper : `rgb(${reverse.map(c => Math.round(c * 255)).join(",")})`,
     backfaceVisibility: "hidden",
     transform: "rotateY(180deg)",
   });
   const verso = spread ? { canvas: makeFaceCanvas(back) } : null;
   const reverseLight = box("light", back);
+  reverseLight.style.willChange = "opacity";
 
   layer.dataset.flipEdge = edge;
-  host.appendChild(layer);
+  if (mountImmediately) host.appendChild(layer);
   return {
     layer,
     stationary,
@@ -720,8 +793,10 @@ export interface FullBleedBookFlipOptions extends PageOverlayOptions {
 
 /**
  * Full-bleed mobile/tablet intra-chapter hardcover flip surface mounted on `.app` (`z-index: 30`),
- * covering 0..100vh seamlessly across top status-bar and bottom gesture-bar safe areas.
- * Returns `null` on desktop / non-mobile / photo-background so callers fall back to `createFlipSurface`.
+ * covering 0..100vh seamlessly across top status-bar and bottom gesture-bar safe areas, and also
+ * accelerating zero-safe-area 2-column mobile/tablet spreads when cached ImageBitmaps are warm in
+ * `FlipSnapshotPool` (falling back cleanly to `createFlipSurface` on any cold miss with zero sync raster).
+ * Returns `null` on desktop / non-mobile / photo-background / zero-safe-area 1-col.
  */
 export function createFullBleedFlipSurface(
   options: FullBleedBookFlipOptions,
@@ -735,17 +810,23 @@ export function createFullBleedFlipSurface(
     photoBackground: Boolean(options.hasPhotoBackground),
     checkOwnViewer: false,
   });
-  if (!needsSafeAreaBleed(layout)) return null;
-  const resolvedLayout = layout!;
+  const fullBleed = layout?.fullBleed;
+  if (!layout || !fullBleed) return null;
+  const safeAreaBleed = needsSafeAreaBleed(layout);
+  if (!safeAreaBleed && !spread) return null;
+  const outerDoc = iframe.ownerDocument;
+  if (!safeAreaBleed && (!outerDoc || !poolsByDocument.get(outerDoc))) return null;
+  const resolvedLayout = layout;
 
   const contentDoc = options.viewer.ownerDocument;
   if (!contentDoc) return null;
   const paper = paperBackground(contentDoc);
+  const fullBleedHost = fullBleed.host;
   const dom = mountFullBleedFlipDom(
     {
-      host: resolvedLayout.fullBleed!.host,
-      width: resolvedLayout.fullBleed!.width,
-      height: resolvedLayout.fullBleed!.height,
+      host: fullBleedHost,
+      width: fullBleed.width,
+      height: fullBleed.height,
       fixed: true,
       left: 0,
       top: 0,
@@ -753,6 +834,7 @@ export function createFullBleedFlipSurface(
     },
     paper,
     spread,
+    safeAreaBleed,
   );
   if (!dom) return null;
 
@@ -784,31 +866,68 @@ export function createFullBleedFlipSurface(
     incoming = !spread && !forward;
     const right = spread ? rightLeaf : !bookRtl;
     angle = right ? -degrees : degrees;
-    dom!.leaf.style.transformOrigin = right ? "left center" : "right center";
-    dom!.leaf.style.left = spread && right ? "50%" : "0%";
-    dom!.front.canvas.style.left = spread && right ? "-100%" : "0%";
+    const originPage = pageFor(origin);
+    const targetPage = pageFor(target);
+    const cacheOnly = !safeAreaBleed;
+
     if (dom!.stationary && dom!.verso) {
-      dom!.stationary.node.style.left = right ? "0%" : "50%";
-      dom!.stationary.canvas.style.left = dom!.verso.canvas.style.left = right ? "0%" : "-100%";
-      if (!paintFlipFaceCanvas(dom!.stationary.canvas, pageFor(origin), layout!, iframe!, paper)) {
-        throw new Error("Full-bleed flip stationary paint unavailable");
+      if (cacheOnly) {
+        const pool = outerDoc ? poolsByDocument.get(outerDoc) : undefined;
+        if (
+          !pool ||
+          !pool.has(buildCurlTextureKey(pool.sessionEpoch, originPage, resolvedLayout, originPage.companion), "dom") ||
+          !pool.has(buildCurlTextureKey(pool.sessionEpoch, targetPage, resolvedLayout, targetPage.companion), "dom")
+        ) {
+          throw new Error("Full-bleed flip spread cache miss");
+        }
       }
-      if (!paintFlipFaceCanvas(dom!.verso.canvas, pageFor(target), layout!, iframe!, paper)) {
+      const stationaryHalf: FlipFaceHalf = right ? "left" : "right";
+      const frontHalf: FlipFaceHalf = right ? "right" : "left";
+      const versoHalf: FlipFaceHalf = right ? "left" : "right";
+      if (
+        !paintFlipFaceCanvases(
+          [
+            { canvas: dom!.stationary.canvas, half: stationaryHalf },
+            { canvas: dom!.front.canvas, half: frontHalf },
+          ],
+          originPage,
+          resolvedLayout,
+          iframe!,
+          paper,
+          cacheOnly,
+        )
+      ) {
+        throw new Error("Full-bleed flip origin paint unavailable");
+      }
+      if (
+        !paintFlipFaceCanvases(
+          [{ canvas: dom!.verso.canvas, half: versoHalf }],
+          targetPage,
+          resolvedLayout,
+          iframe!,
+          paper,
+          cacheOnly,
+        )
+      ) {
         throw new Error("Full-bleed flip verso paint unavailable");
       }
-      // Front face shares the exact same origin spread as stationary — blit directly in <0.2ms.
-      const frontCanvas = dom!.front.canvas;
-      if (frontCanvas.width !== dom!.stationary.canvas.width || frontCanvas.height !== dom!.stationary.canvas.height) {
-        frontCanvas.width = dom!.stationary.canvas.width;
-        frontCanvas.height = dom!.stationary.canvas.height;
-      }
-      const frontCtx = frontCanvas.getContext("2d", { alpha: false }) ?? frontCanvas.getContext("2d");
-      if (!frontCtx) throw new Error("Full-bleed flip front context unavailable");
-      frontCtx.drawImage(dom!.stationary.canvas, 0, 0);
-    } else if (!paintFlipFaceCanvas(dom!.front.canvas, pageFor(incoming ? target : origin), layout!, iframe!, paper)) {
+      dom!.stationary.node.style.left = right ? "0%" : "50%";
+    } else if (
+      !paintFlipFaceCanvases(
+        [{ canvas: dom!.front.canvas, half: "full" }],
+        incoming ? targetPage : originPage,
+        resolvedLayout,
+        iframe!,
+        paper,
+        cacheOnly,
+      )
+    ) {
       throw new Error("Full-bleed flip front paint unavailable");
     }
+    dom!.leaf.style.transformOrigin = right ? "left center" : "right center";
+    dom!.leaf.style.left = spread && right ? "50%" : "0%";
     applyFlipLighting(dom!, right, spread);
+    if (!dom!.layer.isConnected) fullBleedHost.appendChild(dom!.layer);
     if (!incoming) options.preview(target);
     else if (Math.abs(options.read() - origin) > 1) options.preview(origin);
   }
@@ -932,30 +1051,38 @@ export function createChapterSeamFullBleedFlip(options: {
 
   dom.leaf.style.transformOrigin = right ? "left center" : "right center";
   dom.leaf.style.left = spread && right ? "50%" : "0%";
-  dom.front.canvas.style.left = spread && right ? "-100%" : "0%";
 
   let ok = false;
   if (spread && dom.stationary && dom.verso && later) {
     const originSource = direction === 1 ? earlier : later;
     const targetSource = direction === 1 ? later : earlier;
+    const stationaryHalf: FlipFaceHalf = right ? "left" : "right";
+    const frontHalf: FlipFaceHalf = right ? "right" : "left";
+    const versoHalf: FlipFaceHalf = right ? "left" : "right";
     dom.stationary.node.style.left = right ? "0%" : "50%";
-    dom.stationary.canvas.style.left = dom.verso.canvas.style.left = right ? "0%" : "-100%";
-    const stOk = paintFlipFaceCanvas(dom.stationary.canvas, originSource, layout, iframe, paper, cacheOnly);
-    const vsOk = stOk && paintFlipFaceCanvas(dom.verso.canvas, targetSource, layout, iframe, paper, cacheOnly);
-    if (vsOk) {
-      const fc = dom.front.canvas;
-      if (fc.width !== dom.stationary.canvas.width || fc.height !== dom.stationary.canvas.height) {
-        fc.width = dom.stationary.canvas.width;
-        fc.height = dom.stationary.canvas.height;
-      }
-      const fctx = fc.getContext("2d", { alpha: false }) ?? fc.getContext("2d");
-      if (fctx) {
-        fctx.drawImage(dom.stationary.canvas, 0, 0);
-        ok = true;
-      }
-    }
+    const originOk = paintFlipFaceCanvases(
+      [
+        { canvas: dom.stationary.canvas, half: stationaryHalf },
+        { canvas: dom.front.canvas, half: frontHalf },
+      ],
+      originSource,
+      layout,
+      iframe,
+      paper,
+      cacheOnly,
+    );
+    ok =
+      originOk &&
+      paintFlipFaceCanvases(
+        [{ canvas: dom.verso.canvas, half: versoHalf }],
+        targetSource,
+        layout,
+        iframe,
+        paper,
+        cacheOnly,
+      );
   } else {
-    ok = paintFlipFaceCanvas(dom.front.canvas, earlier, layout, iframe, paper, cacheOnly);
+    ok = paintFlipFaceCanvases([{ canvas: dom.front.canvas, half: "full" }], earlier, layout, iframe, paper, cacheOnly);
   }
 
   if (!ok) {

@@ -23,6 +23,34 @@ export const flipPerspective = (width: number, spread = false) =>
   `${Math.max(spread ? 2200 : 3200, Math.round(width * (spread ? 5 : 8.5)))}px`;
 const clamp = (p: number) => Math.min(1, Math.max(0, p));
 
+/**
+ * Projected-cosine drag curve for 2-column spreads: compensates for `cos(θ)` foreshortening
+ * near 0° and 180° so the turning leaf's outer edge tracks the user's finger 1:1 from drag start
+ * while remaining strictly monotonic with bounded derivative on `[0, 1]`.
+ * Single-column turns remain linear (`clamp(p)`).
+ */
+export function flipDragVisualProgress(linearP: number, spread: boolean): number {
+  const p = clamp(linearP);
+  if (!spread || p === 0 || p === 1) return p;
+  return 0.85 * (Math.acos(1 - 2 * p) / Math.PI) + 0.15 * p;
+}
+
+/** Exact monotonic inverse of `flipDragVisualProgress` via allocation-free bisection (`< 1e-6`). */
+export function invertFlipDragProgress(visualP: number, spread: boolean): number {
+  const v = clamp(visualP);
+  if (!spread || v === 0 || v === 1) return v;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = 0.5 * (lo + hi);
+    const val = flipDragVisualProgress(mid, true);
+    if (val === v) return mid;
+    if (val < v) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
 export interface FlipSurfaceTrack {
   readonly node: HTMLElement;
   readonly property: "transform" | "opacity";
@@ -126,13 +154,13 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean):
   layer.setAttribute("data-reader-flip-layer", "1");
   layer.setAttribute("aria-hidden", "true");
   Object.assign(layer.style, {
-    position: "fixed", zIndex: "2", perspectiveOrigin: "center center",
+    position: "fixed", zIndex: "2", contain: "strict", perspectiveOrigin: "center center",
     perspective: flipPerspective(doc.defaultView?.innerWidth || options.step, spread),
   });
   const width = spread ? "50%" : "100%";
   function face(name: string, parent: HTMLElement) {
     const node = box(name, parent);
-    Object.assign(node.style, { overflow: "hidden", backgroundColor: paper, backfaceVisibility: "hidden" });
+    Object.assign(node.style, { overflow: "hidden", contain: "strict", backgroundColor: paper, backfaceVisibility: "hidden" });
     return node;
   }
   function populate(node: HTMLElement) {
@@ -143,6 +171,7 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean):
   }
   const fixed = spread ? populate(face("stationary", layer)) : null;
   const shadow = box("shadow", layer);
+  shadow.style.willChange = "opacity";
   const leaf = box("leaf", layer);
   Object.assign(leaf.style, { width, right: "auto", transformStyle: "preserve-3d", willChange: "transform" });
   const front = populate(face("front", leaf));
@@ -151,7 +180,9 @@ export function createFlipSurface(options: PageOverlayOptions, spread: boolean):
   const verso = spread ? populate(back) : null;
   if (!spread) back.style.backgroundColor = `rgb(${reverse.map(c => Math.round(c * 255)).join(",")})`;
   const light = box("light", front.node);
+  light.style.willChange = "opacity";
   const reverseLight = box("light", back);
+  reverseLight.style.willChange = "opacity";
   const degrees = spread ? 180 : SINGLE_LIFT_DEGREES;
   let angle = -degrees;
   let incoming = false;

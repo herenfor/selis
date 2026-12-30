@@ -10,7 +10,12 @@ import {
   resolveFlipAnchorIframe,
   warmFlipPageSource,
 } from "../../render/bookFlipFullBleed";
-import { FLIP_TAP_SINGLE_MS, FLIP_TAP_SPREAD_MS } from "../../render/bookFlipSurface";
+import {
+  FLIP_TAP_SINGLE_MS,
+  FLIP_TAP_SPREAD_MS,
+  flipDragVisualProgress,
+  invertFlipDragProgress,
+} from "../../render/bookFlipSurface";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
 
 function fixture(columns = 2, progression: "ltr" | "rtl" = "ltr", initial = 0) {
@@ -186,12 +191,12 @@ describe("BookFlipPageMotion", () => {
     expect(el("leaf").style.transformOrigin).toBe("right center");
     driver.write(600);
     expect(preview).toHaveBeenLastCalledWith(0);
-    expect(el("leaf").style.transform).toBe("rotateY(-45deg)");
+    expect(parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(el("leaf").style.transform)![1])).toBeCloseTo(-57.75, 4);
     driver.write(1800);
     expect(preview).toHaveBeenLastCalledWith(2400);
     expect(el("front").querySelector("epub-viewer")).toBe(clone);
     expect(clone!.scrollLeft).toBe(-1600);
-    expect(el("leaf").style.transform).toBe("rotateY(45deg)");
+    expect(parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(el("leaf").style.transform)![1])).toBeCloseTo(57.75, 4);
   });
 
   it("holds the compositor angle after 90°, reverses without committing stale callbacks", async () => {
@@ -203,7 +208,8 @@ describe("BookFlipPageMotion", () => {
     expect(runs.every(r => r.startTime === 412.5)).toBe(true);
     expect(runs[1].frames.some(frame => Number(frame.opacity) > 0.95)).toBe(true);
     pose(135);
-    expect(driver.interrupt().sample.position).toBeCloseTo(600);
+    const interrupted = driver.interrupt();
+    expect(interrupted.sample.position).toBeCloseTo(800 * invertFlipDragProgress(0.75, true), 4);
     expect(interactionBusy()).toBe(false);
     expect(runs.every(r => r.cancel.mock.calls.length === 1)).toBe(true);
     expect(el("leaf").style.transform).toBe("rotateY(-135deg)");
@@ -616,6 +622,276 @@ describe("BookFlipPageMotion", () => {
       expect(bitmaps[0].close).toHaveBeenCalledOnce();
     } finally {
       resetFlipSnapshotPool(document, { dispose: true });
+    }
+  });
+
+  it("maps 2-col spread drags via projected-cosine 1:1 finger-lock curve with exact inversion and zero-jump release/interrupt", async () => {
+    expect(flipDragVisualProgress(0, true)).toBe(0);
+    expect(flipDragVisualProgress(0.5, true)).toBe(0.5);
+    expect(flipDragVisualProgress(1, true)).toBe(1);
+    expect(flipDragVisualProgress(0.1, true)).toBeCloseTo(0.189108, 5);
+    expect(flipDragVisualProgress(0.1, false)).toBeCloseTo(0.1, 6);
+    expect(invertFlipDragProgress(0.1, false)).toBeCloseTo(0.1, 6);
+
+    let prev = -1;
+    for (let i = 0; i <= 20; i++) {
+      const p = i / 20;
+      const v = flipDragVisualProgress(p, true);
+      expect(v).toBeGreaterThan(prev);
+      prev = v;
+      expect(invertFlipDragProgress(v, true)).toBeCloseTo(p, 6);
+      expect(flipDragVisualProgress(invertFlipDragProgress(p, true), true)).toBeCloseTo(p, 6);
+    }
+
+    const { driver, el, runs, pose, finish } = fixture(2, "ltr", 0);
+    // Compositing containment & opacity hints on fallback DOM flip surface.
+    driver.write(80); // linear p = 0.10 -> visualP ≈ 0.189108 -> ~-34.04deg
+    expect(el("layer").style.contain).toBe("strict");
+    expect(el("stationary").style.contain).toBe("strict");
+    expect(el("front").style.contain).toBe("strict");
+    expect(el("back").style.contain).toBe("strict");
+    expect(el("leaf").style.contain).toBe("");
+    expect(el("shadow").style.willChange).toBe("opacity");
+    for (const light of el("layer").querySelectorAll<HTMLElement>("epub-flip-light")) {
+      expect(light.style.willChange).toBe("opacity");
+    }
+
+    const heldTransform = el("leaf").style.transform;
+    const heldDeg = Math.abs(parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(heldTransform)![1]));
+    expect(heldDeg).toBeCloseTo(180 * flipDragVisualProgress(0.1, true), 4);
+    expect(driver.read().position).toBeCloseTo(80, 4);
+
+    // Releasing into animateTo starts at exact held visual angle (zero jump).
+    driver.animateTo(800, settlePlan(720, 0.5), vi.fn());
+    expect(runs[0].frames[0].transform).toBe(heldTransform);
+
+    // Interrupting mid-animation and resuming drag at interrupted sample.position preserves visual angle.
+    pose(54);
+    const interrupted = driver.interrupt();
+    expect(el("leaf").style.transform).toBe("rotateY(-54deg)");
+    driver.write(interrupted.sample.position);
+    const afterResumeDeg = Math.abs(parseFloat(/rotateY\((-?[\d.]+)deg\)/.exec(el("leaf").style.transform)![1]));
+    expect(afterResumeDeg).toBeCloseTo(54, 4);
+    driver.animateTo(800, settlePlan(800 - interrupted.sample.position, 0.5), vi.fn());
+    await finish();
+  });
+
+  it.each([
+    // [progression, direction, expectedStationaryHalf, expectedFrontHalf, expectedVersoHalf]
+    ["ltr", 1, "left", "right", "left"],
+    ["ltr", -1, "right", "left", "right"],
+    ["rtl", 1, "right", "left", "right"],
+    ["rtl", -1, "left", "right", "left"],
+  ] as const)(
+    "allocates half-width cropped face canvases (50 percent pixel memory) for 2-col spreads (%s dir=%i)",
+    async (progression, direction, expectedStationary, expectedFront, expectedVerso) => {
+      const bmpW = 2039;
+      const bmpH = 1274;
+      const halfW = Math.round(bmpW / 2); // 1020
+      const mid = Math.floor(bmpW / 2); // 1019
+      const cropOf = (half: "left" | "right") =>
+        half === "right" ? [mid, 0, bmpW - mid, bmpH] : [0, 0, mid, bmpH];
+
+      const { document: outerDoc } = parseHTML(
+        '<html><body><div class="app" data-mobile-reader="true"><div class="reader-presentation-host"><div class="reader-layer" data-role="main"><iframe id="f-main"></iframe></div><div class="reader-layer" data-role="standby"><iframe id="f-next"></iframe></div></div></div></body></html>',
+      );
+      const { document: docEarlier } = parseHTML('<html><body><epub-viewer id="v-e"><p>Earlier</p></epub-viewer></body></html>');
+      const { document: docLater } = parseHTML('<html><body><epub-viewer id="v-l"><p>Later</p></epub-viewer></body></html>');
+      const mainLayer = outerDoc.querySelector<HTMLElement>('.reader-layer[data-role="main"]')!;
+      const iframeMain = outerDoc.getElementById("f-main") as HTMLIFrameElement;
+      const iframeNext = outerDoc.getElementById("f-next") as HTMLIFrameElement;
+      const vEarlier = docEarlier.getElementById("v-e")!;
+      const vLater = docLater.getElementById("v-l")!;
+
+      Object.defineProperty(outerDoc, "defaultView", {
+        value: { innerWidth: bmpW, innerHeight: bmpH, devicePixelRatio: 1, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+      });
+      const styleStub = () => ({
+        transform: "none", backgroundColor: "#fdfbf7", display: "block", visibility: "visible",
+        opacity: "1", fontSize: "16px", fontFamily: "serif", color: "#111", writingMode: "horizontal-tb",
+      });
+      Object.defineProperty(docEarlier, "defaultView", { value: { innerWidth: bmpW, frameElement: iframeMain, getComputedStyle: styleStub } });
+      Object.defineProperty(docLater, "defaultView", { value: { innerWidth: bmpW, frameElement: iframeNext, getComputedStyle: styleStub } });
+      for (const f of [iframeMain, iframeNext]) {
+        (f as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+          left: 0, top: 0, width: bmpW, height: bmpH, right: bmpW, bottom: bmpH,
+        });
+      }
+
+      const drawCalls = new Map<HTMLCanvasElement, unknown[][]>();
+      const earlierBmp = { width: bmpW, height: bmpH, close: vi.fn(), tag: "earlier" } as unknown as ImageBitmap;
+      const laterBmp = { width: bmpW, height: bmpH, close: vi.fn(), tag: "later" } as unknown as ImageBitmap;
+      const earlier = { viewer: vEarlier, progression, offset: 0, sourceId: 11, paintRevision: 1, layoutKey: "tab" };
+      const later = { viewer: vLater, progression, offset: 0, sourceId: 12, paintRevision: 1, layoutKey: "tab" };
+
+      let nextBmp: ImageBitmap = earlierBmp;
+      vi.stubGlobal("createImageBitmap", vi.fn(async () => nextBmp));
+      const origCreate = outerDoc.createElement.bind(outerDoc);
+      outerDoc.createElement = ((tag: string) => {
+        const el = origCreate(tag);
+        if (tag.toLowerCase() === "canvas") {
+          const calls: unknown[][] = [];
+          drawCalls.set(el as HTMLCanvasElement, calls);
+          (el as unknown as { getContext: unknown }).getContext = () => ({
+            save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), scale: vi.fn(),
+            beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+            drawImage: (...args: unknown[]) => calls.push(args),
+            fillText: vi.fn(), measureText: () => ({ width: 20 }),
+            fillStyle: "", font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1,
+          });
+        }
+        return el;
+      }) as typeof outerDoc.createElement;
+
+      try {
+        nextBmp = earlierBmp;
+        expect(await warmFlipPageSource(iframeMain, earlier, { spreadSeam: true })).toBe(true);
+        nextBmp = laterBmp;
+        expect(await warmFlipPageSource(iframeMain, later, { spreadSeam: true })).toBe(true);
+
+        const surface = createChapterSeamFullBleedFlip({
+          iframe: iframeMain,
+          mountAnchor: mainLayer,
+          earlier,
+          later,
+          progression,
+          spread: true,
+          direction,
+          cacheOnly: true,
+        });
+        expect(surface).not.toBeNull();
+
+        const layer = outerDoc.querySelector<HTMLElement>(".reader-flip-bleed-layer")!;
+        const stCanvas = layer.querySelector<HTMLCanvasElement>(".reader-flip-bleed-stationary canvas")!;
+        const frCanvas = layer.querySelector<HTMLCanvasElement>(".reader-flip-bleed-front canvas")!;
+        const vsCanvas = layer.querySelector<HTMLCanvasElement>(".reader-flip-bleed-back canvas")!;
+
+        for (const c of [stCanvas, frCanvas, vsCanvas]) {
+          expect(c.width).toBe(halfW);
+          expect(c.height).toBe(bmpH);
+          expect(c.style.width).toBe("100%");
+          expect(c.style.left).toMatch(/^0(px|%)?$/);
+        }
+
+        const expectedOriginBmp = direction === 1 ? earlierBmp : laterBmp;
+        const expectedTargetBmp = direction === 1 ? laterBmp : earlierBmp;
+        expect(drawCalls.get(stCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedStationary), 0, 0, halfW, bmpH]]);
+        expect(drawCalls.get(frCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedFront), 0, 0, halfW, bmpH]]);
+        expect(drawCalls.get(vsCanvas)).toEqual([[expectedTargetBmp, ...cropOf(expectedVerso), 0, 0, halfW, bmpH]]);
+        surface!.remove();
+      } finally {
+        resetFlipSnapshotPool(outerDoc, { dispose: true });
+      }
+    },
+  );
+
+  it("activates cached-bitmap 120Hz intra-chapter fast path on zero-safe-area 2-col mobile/tablet only on warm hits, falling back to DOM clones on cold misses and desktop", async () => {
+    const bmpW = 1200;
+    const bmpH = 800;
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({
+      width: bmpW,
+      height: bmpH,
+      close: vi.fn(),
+    })));
+
+    const { document: outerDoc } = parseHTML(
+      '<html><body><div class="app" data-mobile-reader="true"><main class="reader"><iframe id="f"></iframe></main></div></body></html>',
+    );
+    const { document: innerDoc } = parseHTML(
+      '<html><body><epub-viewer id="epub-viewer"><p>Spread content</p></epub-viewer></body></html>',
+    );
+    const app = outerDoc.querySelector<HTMLElement>(".app")!;
+    const iframe = outerDoc.getElementById("f") as HTMLIFrameElement;
+    const viewer = innerDoc.getElementById("epub-viewer")!;
+
+    Object.defineProperty(outerDoc, "defaultView", {
+      value: { innerWidth: bmpW, innerHeight: bmpH, devicePixelRatio: 1, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+    });
+    Object.defineProperty(innerDoc, "defaultView", {
+      value: {
+        innerWidth: bmpW,
+        frameElement: iframe,
+        getComputedStyle: () => ({
+          transform: "none", backgroundColor: "#fdfbf7", display: "block", visibility: "visible",
+          opacity: "1", fontSize: "16px", fontFamily: "serif", color: "#111", writingMode: "horizontal-tb",
+        }),
+      },
+    });
+    // Zero safe-area insets (fullscreen tablet like Tab S9): top = 0, height = innerHeight.
+    (iframe as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+      left: 0, top: 0, width: bmpW, height: bmpH, right: bmpW, bottom: bmpH,
+    });
+    Object.defineProperty(iframe, "contentDocument", { value: innerDoc });
+
+    const fakeCtx = {
+      save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), scale: vi.fn(),
+      beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+      drawImage: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 20 }),
+      fillStyle: "", font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1,
+    };
+    const origCreate = outerDoc.createElement.bind(outerDoc);
+    outerDoc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "canvas") {
+        (el as unknown as { getContext: unknown }).getContext = () => fakeCtx;
+      }
+      return el;
+    }) as typeof outerDoc.createElement;
+    Object.assign(viewer, { animate: vi.fn() });
+
+    let scroll = 0;
+    const onFault = vi.fn();
+    const driver = new BookFlipPageMotion({
+      iframe, viewer, offsets: [0, 1200, 2400], step: 1200, columnsPerScreen: 2, progression: "ltr",
+      sourceId: () => 42, paintRevision: () => 1, layoutKey: () => "tab-s9",
+      preview: (v) => { scroll = v; }, writeRest: (v) => { scroll = v; }, read: () => scroll, onFault,
+    });
+
+    try {
+      // 1. Cold cache: falls back to DOM clone surface with ZERO sync rasterization.
+      fakeCtx.fillRect.mockClear();
+      driver.write(600);
+      expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+      expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
+      expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+      driver.settleTo(0);
+
+      // 2. Warm pages 0 & 1 via warmFlipPageSource({ spreadSeam: true }) -> activates 120Hz canvas fast path!
+      const src0 = { viewer, progression: "ltr" as const, offset: 0, sourceId: 42, paintRevision: 1, layoutKey: "tab-s9" };
+      const src1 = { viewer, progression: "ltr" as const, offset: 1200, sourceId: 42, paintRevision: 1, layoutKey: "tab-s9" };
+      expect(await warmFlipPageSource(iframe, src0, { spreadSeam: true })).toBe(true);
+      expect(await warmFlipPageSource(iframe, src1, { spreadSeam: true })).toBe(true);
+
+      fakeCtx.fillRect.mockClear();
+      fakeCtx.drawImage.mockClear();
+      driver.write(600);
+      const bleedLayer = app.querySelector<HTMLElement>(".reader-flip-bleed-layer");
+      expect(bleedLayer).not.toBeNull();
+      expect(innerDoc.querySelector("epub-flip-layer")).toBeNull();
+      expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+      expect(fakeCtx.drawImage).toHaveBeenCalledTimes(3);
+      for (const c of bleedLayer!.querySelectorAll<HTMLCanvasElement>("canvas")) {
+        expect(c.width).toBe(600);
+        expect(c.height).toBe(800);
+      }
+
+      // 3. Dragging across seam to uncached page 2 cleanly falls back to DOM clones with zero fault & zero sync raster!
+      fakeCtx.fillRect.mockClear();
+      driver.write(1800);
+      expect(onFault).not.toHaveBeenCalled();
+      expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+      expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+      expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
+      driver.settleTo(0);
+
+      // 4. Desktop shell stays on classic DOM clones even when bitmaps are warm.
+      app.dataset.shell = "desktop";
+      driver.write(600);
+      expect(app.querySelector(".reader-flip-bleed-layer")).toBeNull();
+      expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
+      driver.dispose();
+    } finally {
+      resetFlipSnapshotPool(outerDoc, { dispose: true });
     }
   });
 });

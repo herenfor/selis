@@ -36,7 +36,16 @@ import { mountCurlCanvas, type CurlPageSource } from "../render/readerViewportSn
 import { evaluateCubicBezier } from "../render/gesturePhysics";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
-import { flipFrames, flipPerspective, resolveFlipPlan, SINGLE_LIFT_DEGREES, readFlipProgress, spineLight } from "../render/bookFlipSurface";
+import {
+  flipDragVisualProgress,
+  flipFrames,
+  flipPerspective,
+  invertFlipDragProgress,
+  readFlipProgress,
+  resolveFlipPlan,
+  SINGLE_LIFT_DEGREES,
+  spineLight,
+} from "../render/bookFlipSurface";
 import type { ChapterSeamFlipSurface } from "../render/bookFlipFullBleed";
 import {
   COVER_SHADOW_GRADIENT_NEXT,
@@ -300,6 +309,13 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   read(): MotionSample {
     if (this.curlSheet) return { position: this.held };
+    if (this.flipSurface?.spread) {
+      const span = Math.max(1, this.width);
+      const visualP = this.animations.length === 0
+        ? unit(this.held / span)
+        : this.flipSurface.read(unit(this.held / span));
+      return { position: invertFlipDragProgress(visualP, true) * span };
+    }
     if (this.animations.length === 0) return { position: this.held };
     if (this.flipSurface) {
       const p = this.flipSurface.read(unit(this.held / Math.max(1, this.width)));
@@ -323,13 +339,21 @@ export class ChapterSeamDriver implements PageMotionDriver {
       this.setCurlRun(undefined);
       return { kind: "held", sample: { position: this.held } };
     }
-    const sample = this.read();
+    const span = Math.max(1, this.width);
+    const visualPos = this.flipSurface?.spread
+      ? (this.animations.length === 0
+          ? this.held
+          : this.flipSurface.read(unit(this.held / span)) * span)
+      : null;
+    const sample = visualPos !== null
+      ? { position: invertFlipDragProgress(unit(visualPos / span), true) * span }
+      : this.read();
     ++this.generation;
     const previous = this.animations;
     this.animations = [];
     // 先写同位置的底层样式再撤动画呈现，同一任务内完成，不跳到旧目标。
-    this.held = sample.position;
-    this.apply(sample.position);
+    this.held = visualPos !== null ? visualPos : sample.position;
+    this.apply(this.held);
     for (const animation of previous) animation.cancel();
     return { kind: "held", sample };
   }
@@ -343,8 +367,11 @@ export class ChapterSeamDriver implements PageMotionDriver {
       return;
     }
     if (Math.abs(position - this.origin * this.width) > 0.5) this.dragged = true;
-    this.held = position;
-    this.apply(position);
+    const span = Math.max(1, this.width);
+    this.held = this.flipSurface?.spread
+      ? flipDragVisualProgress(unit(position / span), true) * span
+      : position;
+    this.apply(this.held);
   }
 
   animateTo(position: number, plan: SettlePlan, done: () => void): void {

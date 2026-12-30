@@ -217,15 +217,43 @@ describe("paged swipe input", () => {
     expect(onPrev).not.toHaveBeenCalled();
   });
 
-  it("shows feedback before committing (subtracting the 5px deadzone) and clears it on a short drag", () => {
+  it("shows tapered feedback before committing and clears it on a short drag", () => {
     const { onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
     touchEvent("touchmove", 288, 202);
-    expect(onPreview).toHaveBeenLastCalledWith(-7);
+    expect(onPreview).toHaveBeenLastCalledWith(-9.6);
     expect(onNext).not.toHaveBeenCalled();
     touchEvent("touchend", 288, 202);
     expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
     expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it("emits non-zero preview on the exact 4px intent frame, tapers smoothly to 1:1 by 24px, and reverses continuously across 0", () => {
+    const { onPreview, touchEvent } = setup();
+    touchEvent("touchstart", 300, 200);
+    // Exact 4px lock frame: guaranteed |previewDx| >= 1 (never 0) so frame-1 motion is never dropped.
+    touchEvent("touchmove", 296, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-1);
+    // Smooth linear taper over [4, 24).
+    touchEvent("touchmove", 295, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(expect.closeTo(-1.2, 6));
+    touchEvent("touchmove", 291, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-6);
+    // Exact 1:1 physical finger position at and beyond 24px.
+    touchEvent("touchmove", 276, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-24);
+    touchEvent("touchmove", 250, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-50);
+    // Continuous monotonic reversal back across 0 without jumping backwards.
+    touchEvent("touchmove", 296, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-1);
+    touchEvent("touchmove", 298, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(-0.5);
+    touchEvent("touchmove", 300, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(0);
+    touchEvent("touchmove", 305, 200);
+    expect(onPreview).toHaveBeenLastCalledWith(5);
+    touchEvent("touchend", 305, 200);
   });
 
   it("does not commit when the finger drags out and then back toward the start", () => {
@@ -242,11 +270,11 @@ describe("paged swipe input", () => {
   it("keeps an acquired horizontal drag across its origin until the finger lifts", () => {
     const { onNext, onPrev, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 300, 200);
-    touchEvent("touchmove", 220, 202); // 横向手势已成立（死区偏移 -5px）
-    touchEvent("touchmove", 299, 215); // rawDx=-1 → previewDx=+4，少量纵移不能取消已成立的横拖
-    expect(onPreview).toHaveBeenLastCalledWith(4);
-    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖（rawDx=+40 → previewDx=+45）
-    expect(onPreview).toHaveBeenLastCalledWith(45);
+    touchEvent("touchmove", 220, 202); // 横向手势已成立（|rawDx|=80 >= 24 → 1:1 previewDx=-80）
+    touchEvent("touchmove", 299, 215); // rawDx=-1 → previewDx=-0.25，少量纵移不能取消已成立的横拖
+    expect(onPreview).toHaveBeenLastCalledWith(-0.25);
+    touchEvent("touchmove", 340, 216); // 同一根手指仍能反向拖（rawDx=+40 → previewDx=+40）
+    expect(onPreview).toHaveBeenLastCalledWith(40);
     expect(onPreview.mock.calls.some(([dx]) => dx === null)).toBe(false);
     touchEvent("touchend", 340, 216);
     expect(onPreview).toHaveBeenLastCalledWith(null, expect.any(Number));
@@ -266,7 +294,7 @@ describe("paged swipe input", () => {
     const { text, onNext, onPreview, touchEvent } = setup();
     touchEvent("touchstart", 100, 100, text, { x: 300, y: 200 });
     touchEvent("touchmove", 100, 100, text, { x: 270, y: 202 });
-    expect(onPreview).toHaveBeenLastCalledWith(-25);
+    expect(onPreview).toHaveBeenLastCalledWith(-30);
     touchEvent("touchend", 100, 100, text, { x: 260, y: 202 });
     expect(onNext).toHaveBeenCalledTimes(1);
   });
@@ -359,9 +387,9 @@ describe("paged swipe input", () => {
     dispatch("touchstart", 300, 200);
     dispatch("touchmove", 240, 200);
     dispatch("touchend", 220, 200);
-    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-75, expect.any(Number));
+    expect(onCommitPreview).toHaveBeenCalledExactlyOnceWith(-80, expect.any(Number));
     expect(onPreview).not.toHaveBeenCalledWith(null);
-    expect(order).toEqual(["preview:-55", "commit:-75", "next"]);
+    expect(order).toEqual(["preview:-60", "commit:-80", "next"]);
 
     // Short drag still clears preview cleanly via onPreview(null, velocity).
     order.length = 0;
@@ -412,11 +440,11 @@ describe("paged swipe input", () => {
       text.dispatchEvent(event);
     };
 
-    // 1) Deadzone subtraction (5px): rawDx = -9px → previewDx = -4px (no 9px jump!)
+    // 1) Deadzone taper over [4, 24): rawDx = -9px → t = 0.25 → previewDx = -6px (no abrupt jump!)
     //    Fast flick below 24px distance threshold (rawDx = -18px in 18ms → -1.0 px/ms) commits!
     fire("touchstart", 300, 200, 0);
     fire("touchmove", 291, 200, 9);
-    expect(onPreview).toHaveBeenLastCalledWith(-4);
+    expect(onPreview).toHaveBeenLastCalledWith(-6);
     fire("touchend", 282, 200, 9);
     expect(onNext).toHaveBeenCalledTimes(1);
     expect(onPreview).toHaveBeenLastCalledWith(null, -1);
@@ -545,7 +573,7 @@ describe("paged swipe handing over to native scroll-snap", () => {
     const move = touch("touchmove", 250);
     touch("touchend", 180);
     expect(move.defaultPrevented).toBe(true);
-    expect(onPreview).toHaveBeenCalledWith(-45);
+    expect(onPreview).toHaveBeenCalledWith(-50);
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 

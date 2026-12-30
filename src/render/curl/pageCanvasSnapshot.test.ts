@@ -1123,6 +1123,237 @@ describe("rasterizePageToCanvas", () => {
     expect(noTransformMock.fillRects.find((r) => r.fillStyle === "#333333")).toBeUndefined();
     expect(noTransformMock.fillRects.find((r) => r.fillStyle === "#0000ff")).toBeDefined();
   });
+
+  it("culls off-screen paragraphs and off-screen containers BEFORE getComputedStyle on a 200-paragraph chapter", () => {
+    const PAGE_W = 384;
+    const PAGE_H = 800;
+    const PARAS_PER_PAGE = 10;
+    const TOTAL_PARAS = 200; // 20 pages
+
+    const paraHtml: string[] = [];
+    for (let i = 0; i < TOTAL_PARAS; i++) {
+      paraHtml.push(`<p id="p-${i}"><span id="s-${i}">Para ${i}</span></p>`);
+    }
+    const offscreenGroupHtml =
+      '<div id="offscreen-group"><p id="og-p"><span>OffscreenGroupText</span></p></div>';
+    const marginHtml =
+      '<p id="near-margin">NearMargin</p><p id="past-margin">PastMargin</p>';
+
+    const doc = setupDocument(
+      `<html><body><div id="viewer"><section id="chapter">${paraHtml.join("")}${offscreenGroupHtml}${marginHtml}</section></div></body></html>`,
+      {
+        rangeRects: (node) => {
+          const text = (node as Text).data;
+          const m = /^Para (\d+)$/.exec(text);
+          if (m) {
+            const idx = Number(m[1]);
+            const page = Math.floor(idx / PARAS_PER_PAGE);
+            const row = idx % PARAS_PER_PAGE;
+            return [{ left: page * PAGE_W + 24, top: 20 + row * 70, width: 336, height: 50 }];
+          }
+          if (text === "OffscreenGroupText") {
+            return [{ left: 15 * PAGE_W + 24, top: 40, width: 200, height: 24 }];
+          }
+          if (text === "NearMargin") {
+            return [{ left: 5 * PAGE_W + PAGE_W + 40, top: 40, width: 100, height: 24 }];
+          }
+          if (text === "PastMargin") {
+            return [{ left: 5 * PAGE_W + PAGE_W + 80, top: 40, width: 100, height: 24 }];
+          }
+          return [];
+        },
+      },
+    );
+
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    const chapter = doc.getElementById("chapter") as HTMLElement;
+    chapter.getBoundingClientRect = () =>
+      makeDomRect({ left: 0, top: 0, width: 20 * PAGE_W, height: PAGE_H });
+
+    for (let i = 0; i < TOTAL_PARAS; i++) {
+      const p = doc.getElementById(`p-${i}`) as HTMLElement;
+      const page = Math.floor(i / PARAS_PER_PAGE);
+      const row = i % PARAS_PER_PAGE;
+      p.getBoundingClientRect = () =>
+        makeDomRect({ left: page * PAGE_W + 24, top: 20 + row * 70, width: 336, height: 50 });
+    }
+
+    const offscreenGroup = doc.getElementById("offscreen-group") as HTMLElement;
+    offscreenGroup.getBoundingClientRect = () =>
+      makeDomRect({ left: 15 * PAGE_W + 24, top: 40, width: 336, height: 200 });
+
+    const nearMargin = doc.getElementById("near-margin") as HTMLElement;
+    nearMargin.getBoundingClientRect = () =>
+      makeDomRect({ left: 5 * PAGE_W + PAGE_W + 40, top: 40, width: 100, height: 24 });
+
+    const pastMargin = doc.getElementById("past-margin") as HTMLElement;
+    pastMargin.getBoundingClientRect = () =>
+      makeDomRect({ left: 5 * PAGE_W + PAGE_W + 80, top: 40, width: 100, height: 24 });
+
+    const origGetComputedStyle = doc.defaultView!.getComputedStyle;
+    const styledElements: Element[] = [];
+    const getComputedStyleSpy = vi.fn((el: Element) => {
+      styledElements.push(el);
+      return origGetComputedStyle(el);
+    });
+    Object.defineProperty(doc, "defaultView", {
+      configurable: true,
+      value: { getComputedStyle: getComputedStyleSpy },
+    });
+
+    const mock = createMock2dContext({ ascent: 16 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 5 * PAGE_W,
+        surfaceWidth: PAGE_W,
+        surfaceHeight: PAGE_H,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: PAGE_W,
+        contentHeight: PAGE_H,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    // Exactly the 10 paragraphs on page 5 render (indices 50..59) at local page coordinates.
+    expect(mock.fillTexts.map((t) => ({ text: t.text, x: t.x, y: t.y }))).toEqual(
+      Array.from({ length: PARAS_PER_PAGE }, (_, row) => ({
+        text: `Para ${50 + row}`,
+        x: 24,
+        y: 20 + row * 70 + 16,
+      })),
+    );
+
+    // Spanning chapter container and near-margin (+40px <= 64px) paragraph are NOT pre-culled.
+    expect(styledElements).toContain(chapter);
+    expect(styledElements).toContain(nearMargin);
+
+    // Off-screen paragraphs, off-screen container subtree, and past-margin (+80px > 64px) paragraph
+    // are culled BEFORE getComputedStyle is ever called.
+    expect(styledElements).not.toContain(pastMargin);
+    expect(styledElements).not.toContain(offscreenGroup);
+    expect(styledElements).not.toContain(doc.getElementById("og-p"));
+    expect(styledElements).not.toContain(doc.getElementById("p-0"));
+    expect(styledElements).not.toContain(doc.getElementById("s-0"));
+    expect(styledElements).not.toContain(doc.getElementById("p-199"));
+    expect(styledElements).not.toContain(doc.getElementById("s-199"));
+
+    // Dramatically fewer getComputedStyle calls than walking all 405+ chapter nodes
+    // (only viewer + chapter + page 4/5/6 within ±64px margin + near-margin = 63).
+    expect(getComputedStyleSpy.mock.calls.length).toBeLessThan(80);
+  });
+
+  it("never culls spanning containers, structural roots, 0x0 unmeasured boxes, inline positioned/transformed elements, or rotated boxes", () => {
+    const doc = setupDocument(
+      '<html><body><div id="viewer">' +
+        '<main id="main-root"><p id="in-main">InMain</p></main>' +
+        '<div id="spanning"><p id="in-span">InSpanning</p></div>' +
+        '<div id="zero-wrap"><p id="in-zero">InZeroWrap</p></div>' +
+        '<p id="unmeasured">UnmeasuredPara</p>' +
+        '<div id="abs-wrap" style="position: absolute"><p id="in-abs">InAbsWrap</p></div>' +
+        '<div id="xform-wrap" style="transform: rotate(-8deg)"><p id="in-xform">InXformWrap</p></div>' +
+        '<div id="css-rot"></div>' +
+        "</div></body></html>",
+      {
+        rangeRects: (node) => {
+          const text = (node as Text).data;
+          const map: Record<string, RectSpec> = {
+            InMain: { left: 20, top: 20, width: 80, height: 20 },
+            InSpanning: { left: 20, top: 50, width: 100, height: 20 },
+            InZeroWrap: { left: 20, top: 80, width: 100, height: 20 },
+            UnmeasuredPara: { left: 20, top: 110, width: 120, height: 20 },
+            InAbsWrap: { left: 20, top: 140, width: 100, height: 20 },
+            InXformWrap: { left: 20, top: 170, width: 100, height: 20 },
+          };
+          return map[text] ? [map[text]] : [];
+        },
+      },
+    );
+
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    // Structural <main> with an off-screen box must still be walked.
+    (doc.getElementById("main-root") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: 2000, top: 0, width: 300, height: 100 });
+
+    // Multi-column container spanning pages [-384, +768] overlaps [0, 384] -> must be walked.
+    (doc.getElementById("spanning") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: -384, top: 0, width: 1152, height: 600 });
+
+    // 0x0 wrapper even at off-screen coordinates must NEVER be culled.
+    (doc.getElementById("zero-wrap") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: 5000, top: 5000, width: 0, height: 0 });
+
+    // Unmeasured 0x0 paragraph (default stub behavior) must NEVER be culled.
+    (doc.getElementById("unmeasured") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: 0, top: 0, width: 0, height: 0 });
+
+    // Inline position: absolute wrapper even with off-screen rect must NOT be pre-culled.
+    (doc.getElementById("abs-wrap") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: 2000, top: 20, width: 100, height: 40 });
+
+    // Inline transform wrapper even with off-screen rect must NOT be pre-culled.
+    (doc.getElementById("xform-wrap") as HTMLElement).getBoundingClientRect = () =>
+      makeDomRect({ left: 2000, top: 20, width: 100, height: 40 });
+
+    // CSS-rotated box visible on page still paints via ctx.transform.
+    const cssRot = doc.getElementById("css-rot") as HTMLElement;
+    Object.defineProperty(cssRot, "offsetWidth", { configurable: true, value: 120 });
+    Object.defineProperty(cssRot, "offsetHeight", { configurable: true, value: 12 });
+    cssRot.getBoundingClientRect = () => makeDomRect({ left: 40, top: 220, width: 120, height: 30 });
+
+    const origGetComputedStyle = doc.defaultView!.getComputedStyle;
+    Object.defineProperty(doc, "defaultView", {
+      configurable: true,
+      value: {
+        getComputedStyle: (el: Element) => ({
+          ...origGetComputedStyle(el),
+          ...(el === cssRot
+            ? {
+                backgroundColor: "#445566",
+                transform: "matrix(0.990268, -0.139173, 0.139173, 0.990268, 0, 0)",
+              }
+            : {}),
+        }),
+      },
+    });
+
+    const mock = createMock2dContext({ ascent: 16 });
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 384,
+        surfaceHeight: 600,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 384,
+        contentHeight: 600,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    expect(mock.fillTexts.map((t) => t.text)).toEqual([
+      "InMain",
+      "InSpanning",
+      "InZeroWrap",
+      "UnmeasuredPara",
+      "InAbsWrap",
+      "InXformWrap",
+    ]);
+    expect(mock.matrixTransforms).toHaveLength(1);
+    expect(mock.fillRectTransforms.find((r) => r.fillStyle === "#445566")).toBeDefined();
+  });
 });
 
 describe("CurlGL.setTransientPageTexture", () => {

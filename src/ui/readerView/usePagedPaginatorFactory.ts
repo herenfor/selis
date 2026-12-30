@@ -243,12 +243,19 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
             if (controller.signal.aborted || ctx.chapterNavigationRef.current !== navigation) break;
             const source = paginator.getCurlSource(pageIndex);
             if (!source) continue;
-            const warmFn = motionMode === "curl" ? warmCurlPageSource : warmFlipPageSource;
-            await warmFn(slot.iframe, source, {
+            const warmOptions = {
               signal: controller.signal,
               hasPhotoBackground: ctx.hasPhotoBackgroundRef.current,
               getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,
-            });
+            };
+            if (motionMode === "curl") {
+              await warmCurlPageSource(slot.iframe, source, warmOptions);
+            } else {
+              await warmFlipPageSource(slot.iframe, source, {
+                ...warmOptions,
+                spreadSeam: state.effectiveColumns === 2,
+              });
+            }
           }
         } catch {
           // Bounded best-effort warm; never block opening.
