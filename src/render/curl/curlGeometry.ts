@@ -60,11 +60,12 @@ export function curlGeometry(
   return { origin, normal, radius, cone, height, progress: p, backColor };
 }
 
-export const DEFAULT_MAX_PIXELS = 2_600_000;
+export const DEFAULT_MAX_PIXELS = 4_200_000;
 export function pixelSize(width: number, height: number, dpr: number, maxPixels = DEFAULT_MAX_PIXELS) {
   const scale = Math.min(dpr, Math.sqrt(maxPixels / (width * height)));
-  // Clamping the short edge up to one must not allow the long edge over budget.
-  const w = Math.min(maxPixels, Math.max(1, Math.floor(width * scale)));
-  const h = Math.min(Math.floor(maxPixels / w), Math.max(1, Math.floor(height * scale)));
+  // Round instead of floor so fractional-DPR LayoutUnits (e.g. 1204.703125 * 2.125 = 2559.994)
+  // land on exact native physical pixels (2560x1600) while still staying strictly <= maxPixels.
+  const w = Math.min(maxPixels, Math.max(1, Math.round(width * scale)));
+  const h = Math.min(Math.floor(maxPixels / w), Math.max(1, Math.round(height * scale)));
   return { width: w, height: h };
 }

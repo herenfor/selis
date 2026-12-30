@@ -41,6 +41,7 @@ type ExtendedStyle = CSSStyleDeclaration & {
 };
 
 interface PaintContext {
+  readonly doc: Document;
   readonly ctx: CanvasSpacingContext;
   readonly win: Window | null;
   readonly fullRange: Range | null;
@@ -52,6 +53,15 @@ interface PaintContext {
   readonly contentHeight: number;
   lastFont: string;
 }
+
+interface BlinkBaselineMetrics {
+  readonly ascent: number;
+  readonly height: number;
+}
+
+const CJK_BASELINE_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+const blinkBaselineCacheByDoc = new WeakMap<Document, Map<string, BlinkBaselineMetrics | null>>();
+const MAX_BASELINE_CACHE_PER_DOC = 64;
 
 const EMPTY_STYLE = {} as ExtendedStyle;
 
@@ -673,6 +683,79 @@ function drawTextDecorations(
   }
 }
 
+function measureBlinkBaseline(
+  p: PaintContext,
+  cs: ExtendedStyle,
+  fontKey: string,
+  isCjk: boolean,
+): BlinkBaselineMetrics | null {
+  const { doc } = p;
+  const body = doc.body;
+  if (!body || typeof doc.createElement !== "function" || typeof doc.createRange !== "function") {
+    return null;
+  }
+  let docCache = blinkBaselineCacheByDoc.get(doc);
+  if (!docCache) {
+    docCache = new Map();
+    blinkBaselineCacheByDoc.set(doc, docCache);
+  }
+  const fontStatus = doc.fonts?.status ?? "";
+  const fontCount = doc.fonts?.size ?? 0;
+  const cacheKey = `${fontKey}|${isCjk ? "1" : "0"}|${fontStatus}|${fontCount}`;
+  if (docCache.has(cacheKey)) {
+    return docCache.get(cacheKey) ?? null;
+  }
+
+  let result: BlinkBaselineMetrics | null = null;
+  const probe = doc.createElement("span");
+  probe.setAttribute("data-reader-flip-layer", "1");
+  probe.setAttribute("aria-hidden", "true");
+  probe.style.cssText =
+    "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;white-space:nowrap;line-height:normal;padding:0;margin:0;border:0;writing-mode:horizontal-tb";
+  probe.style.fontStyle = cs.fontStyle || "normal";
+  probe.style.fontWeight = cs.fontWeight || "400";
+  probe.style.fontSize = cs.fontSize || "16px";
+  probe.style.fontFamily = cs.fontFamily || "serif";
+
+  const strut = doc.createElement("span");
+  strut.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
+  const sampleNode = doc.createTextNode(isCjk ? "中" : "Hg");
+  probe.appendChild(strut);
+  probe.appendChild(sampleNode);
+
+  try {
+    body.appendChild(probe);
+    const range = doc.createRange();
+    range.selectNodeContents(sampleNode);
+    const textRect = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
+    const strutRect = typeof strut.getBoundingClientRect === "function" ? strut.getBoundingClientRect() : null;
+    if (
+      textRect &&
+      strutRect &&
+      Number.isFinite(textRect.top) &&
+      Number.isFinite(textRect.height) &&
+      Number.isFinite(strutRect.top) &&
+      textRect.height > 1
+    ) {
+      const ascent = strutRect.top - textRect.top;
+      if (Number.isFinite(ascent) && ascent > 0 && ascent <= textRect.height + 2) {
+        result = { ascent, height: textRect.height };
+      }
+    }
+  } catch {
+    result = null;
+  } finally {
+    probe.remove();
+  }
+
+  if (docCache.size >= MAX_BASELINE_CACHE_PER_DOC) {
+    const oldest = docCache.keys().next().value;
+    if (oldest !== undefined) docCache.delete(oldest);
+  }
+  docCache.set(cacheKey, result);
+  return result;
+}
+
 function drawHorizontalLine(
   p: PaintContext,
   text: string,
@@ -717,21 +800,30 @@ function drawHorizontalLine(
     }
 
     const metrics = typeof ctx.measureText === "function" ? ctx.measureText(text) : undefined;
-    const fontAscent = metrics?.fontBoundingBoxAscent;
-    const fontDescent = metrics?.fontBoundingBoxDescent;
-    const hasFontAscent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0;
-    const hasFontDescent = typeof fontDescent === "number" && Number.isFinite(fontDescent) && fontDescent >= 0;
-    const rawHalfLeading =
-      hasFontAscent && hasFontDescent && rect.height > fontAscent + fontDescent
-        ? (rect.height - (fontAscent + fontDescent)) * 0.5
-        : 0;
-    const halfLeading = Math.min(rawHalfLeading, fontSizePx * 0.5);
-    const ascent = hasFontAscent ? fontAscent + halfLeading : rect.height * 0.82;
-    baselineY = topY + ascent;
+    const isCjk = CJK_BASELINE_RE.test(text);
+    const calibrated = measureBlinkBaseline(p, cs, p.lastFont, isCjk);
+    if (calibrated) {
+      const extraHeight = rect.height - calibrated.height;
+      const halfLeading =
+        extraHeight > fontSizePx * 0.25 ? Math.min(extraHeight * 0.5, fontSizePx * 0.5) : 0;
+      baselineY = topY + calibrated.ascent + halfLeading;
+    } else {
+      const fontAscent = metrics?.fontBoundingBoxAscent;
+      const fontDescent = metrics?.fontBoundingBoxDescent;
+      const hasFontAscent = typeof fontAscent === "number" && Number.isFinite(fontAscent) && fontAscent > 0;
+      const hasFontDescent = typeof fontDescent === "number" && Number.isFinite(fontDescent) && fontDescent >= 0;
+      const rawHalfLeading =
+        hasFontAscent && hasFontDescent && rect.height > fontAscent + fontDescent
+          ? (rect.height - (fontAscent + fontDescent)) * 0.5
+          : 0;
+      const halfLeading = Math.min(rawHalfLeading, fontSizePx * 0.5);
+      const ascent = hasFontAscent ? fontAscent + halfLeading : rect.height * 0.82;
+      baselineY = topY + ascent;
+    }
 
-    if (justifyLine && metrics && typeof metrics.width === "number" && metrics.width > 0) {
+    if (metrics && typeof metrics.width === "number" && metrics.width > 0) {
       const deficit = rect.width - metrics.width;
-      if (deficit > 1.5 && deficit < rect.width * 0.45) {
+      if (justifyLine && deficit > 0.5 && deficit < rect.width * 0.45) {
         const spaceMatches = text.match(/ /g);
         const spaceCount = spaceMatches ? spaceMatches.length : 0;
         if (spaceCount > 0 && "wordSpacing" in ctx) {
@@ -751,6 +843,20 @@ function drawHorizontalLine(
           } catch {
             // Unsupported in this engine.
           }
+        }
+      } else if (
+        text.length > 1 &&
+        "letterSpacing" in ctx &&
+        ((justifyLine && deficit < -0.5 && deficit > -rect.width * 0.15) ||
+          (!justifyLine && deficit < -0.8 && deficit > -rect.width * 0.12))
+      ) {
+        const gaps = Math.max(1, Array.from(text).length - 1);
+        const extra = Math.max(-fontSizePx * 0.12, deficit / gaps);
+        try {
+          ctx.letterSpacing = `${(baseLetterSpacing + extra).toFixed(2)}px`;
+          appliedLetterSpacing = true;
+        } catch {
+          // Unsupported in this engine.
         }
       }
     }
@@ -1475,6 +1581,7 @@ export function rasterizePageToCanvas(
 
         const viewerStyle = (win?.getComputedStyle?.(viewer) as ExtendedStyle | undefined) ?? EMPTY_STYLE;
         const paintCtx: PaintContext = {
+          doc,
           ctx,
           win,
           fullRange,

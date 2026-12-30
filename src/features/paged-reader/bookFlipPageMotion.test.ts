@@ -4,6 +4,7 @@ import { desktopSettlePlan, PageMotionSession, settlePlan } from "../../render/p
 import { BookFlipPageMotion } from "../../render/bookFlipPageMotion";
 import {
   createChapterSeamFullBleedFlip,
+  FlipViewportCapture,
   getFlipSnapshotPool,
   hasCachedFlipSpread,
   resetFlipSnapshotPool,
@@ -687,8 +688,8 @@ describe("BookFlipPageMotion", () => {
     async (progression, direction, expectedStationary, expectedFront, expectedVerso) => {
       const bmpW = 2039;
       const bmpH = 1274;
-      const halfW = Math.round(bmpW / 2); // 1020
       const mid = Math.floor(bmpW / 2); // 1019
+      const widthOf = (half: "left" | "right") => (half === "right" ? bmpW - mid : mid);
       const cropOf = (half: "left" | "right") =>
         half === "right" ? [mid, 0, bmpW - mid, bmpH] : [0, 0, mid, bmpH];
 
@@ -766,8 +767,10 @@ describe("BookFlipPageMotion", () => {
         const frCanvas = layer.querySelector<HTMLCanvasElement>(".reader-flip-bleed-front canvas")!;
         const vsCanvas = layer.querySelector<HTMLCanvasElement>(".reader-flip-bleed-back canvas")!;
 
+        expect(stCanvas.width).toBe(widthOf(expectedStationary));
+        expect(frCanvas.width).toBe(widthOf(expectedFront));
+        expect(vsCanvas.width).toBe(widthOf(expectedVerso));
         for (const c of [stCanvas, frCanvas, vsCanvas]) {
-          expect(c.width).toBe(halfW);
           expect(c.height).toBe(bmpH);
           expect(c.style.width).toBe("100%");
           expect(c.style.left).toMatch(/^0(px|%)?$/);
@@ -775,9 +778,9 @@ describe("BookFlipPageMotion", () => {
 
         const expectedOriginBmp = direction === 1 ? earlierBmp : laterBmp;
         const expectedTargetBmp = direction === 1 ? laterBmp : earlierBmp;
-        expect(drawCalls.get(stCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedStationary), 0, 0, halfW, bmpH]]);
-        expect(drawCalls.get(frCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedFront), 0, 0, halfW, bmpH]]);
-        expect(drawCalls.get(vsCanvas)).toEqual([[expectedTargetBmp, ...cropOf(expectedVerso), 0, 0, halfW, bmpH]]);
+        expect(drawCalls.get(stCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedStationary), 0, 0, widthOf(expectedStationary), bmpH]]);
+        expect(drawCalls.get(frCanvas)).toEqual([[expectedOriginBmp, ...cropOf(expectedFront), 0, 0, widthOf(expectedFront), bmpH]]);
+        expect(drawCalls.get(vsCanvas)).toEqual([[expectedTargetBmp, ...cropOf(expectedVerso), 0, 0, widthOf(expectedVerso), bmpH]]);
         surface!.remove();
       } finally {
         resetFlipSnapshotPool(outerDoc, { dispose: true });
@@ -891,6 +894,61 @@ describe("BookFlipPageMotion", () => {
       expect(innerDoc.querySelector("epub-flip-layer")).not.toBeNull();
       driver.dispose();
     } finally {
+      resetFlipSnapshotPool(outerDoc, { dispose: true });
+    }
+  });
+
+  it("FlipViewportCapture upgrades zero-safe-area 2-col full-bleed spreads via native PixelCopy while staying dormant for zero-safe-area 1-col", async () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
+    const { document: outerDoc } = parseHTML(
+      '<html><body><div class="app" data-mobile-reader="true"><main class="reader"><iframe id="f"></iframe></main></div></body></html>',
+    );
+    const { document: innerDoc } = parseHTML(
+      '<html><body><epub-viewer id="epub-viewer"><p>Spread</p></epub-viewer></body></html>',
+    );
+    const iframe = outerDoc.getElementById("f") as HTMLIFrameElement;
+    const viewer = innerDoc.getElementById("epub-viewer")!;
+    Object.defineProperty(outerDoc, "defaultView", {
+      value: { innerWidth: 1205, innerHeight: 753, devicePixelRatio: 2.125, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+    });
+    Object.defineProperty(innerDoc, "defaultView", {
+      value: { innerWidth: 1205, frameElement: iframe, getSelection: () => ({ isCollapsed: true }) },
+    });
+    (iframe as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+      left: 0, top: 0, width: 1205, height: 753, right: 1205, bottom: 753,
+    });
+    Object.defineProperty(iframe, "contentDocument", { value: innerDoc });
+
+    const nativeBmp = { width: 2560, height: 1600, close: vi.fn() } as unknown as ImageBitmap;
+    const provider1Col = vi.fn(async () => nativeBmp);
+    const provider2Col = vi.fn(async () => nativeBmp);
+
+    const cap1 = new FlipViewportCapture({
+      iframe, viewer, offsets: [0, 1205], progression: "ltr", read: () => 0,
+      sourceId: () => 7, paintRevision: () => 1, layoutKey: () => "k",
+      spread: false, snapshotProvider: provider1Col,
+    });
+    const cap2 = new FlipViewportCapture({
+      iframe, viewer, offsets: [0, 1205], progression: "ltr", read: () => 0,
+      sourceId: () => 7, paintRevision: () => 1, layoutKey: () => "k",
+      spread: true, snapshotProvider: provider2Col,
+    });
+
+    try {
+      await new Promise((r) => setTimeout(r, 40));
+      expect(provider1Col).not.toHaveBeenCalled();
+      expect(provider2Col).toHaveBeenCalledTimes(1);
+      const pool = getFlipSnapshotPool(outerDoc);
+      // 2560x1600 (4,096,000 px <= 4,200,000) is accepted and stored at native quality!
+      expect(nativeBmp.close).not.toHaveBeenCalled();
+      expect(hasCachedFlipSpread(iframe, {
+        viewer, progression: "ltr", offset: 0, sourceId: 7, paintRevision: 1, layoutKey: "k",
+      }, { spreadSeam: true })).toBe(true);
+      expect(pool.sessionEpoch).toBeGreaterThan(0);
+    } finally {
+      cap1.dispose();
+      cap2.dispose();
       resetFlipSnapshotPool(outerDoc, { dispose: true });
     }
   });

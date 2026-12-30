@@ -56,6 +56,8 @@ describe("cylindrical paper", () => {
     expect(width / height).toBeCloseTo(1080 / 1920);
     expect(pixelSize(1080, 1920, 3, Infinity)).toEqual({ width: 3240, height: 5760 });
     expect(pixelSize(240, 360, 2)).toEqual({ width: 480, height: 720 });
+    // Fractional-DPR 2560x1600 tablet LayoutUnit (1204.703125 x 752.9375 @ 2.125) snaps to exact native pixels.
+    expect(pixelSize(1204.703125, 752.9375, 2.125)).toEqual({ width: 2560, height: 1600 });
     expect(pixelSize(1, 3000, 2, 100)).toEqual({ width: 1, height: 100 });
     expect(pixelSize(3000, 1, 2, 100)).toEqual({ width: 100, height: 1 });
   });

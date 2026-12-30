@@ -3,8 +3,8 @@ import type { CurlRenderer, PageTextureUploadOptions, TextureQuality } from "./t
 
 const MAX_TEXTURES_DESKTOP = 12;
 const MAX_TEXTURES_MOBILE = 8;
-const MAX_TEXTURE_BYTES_DESKTOP = 96 * 1024 * 1024;
-const MAX_TEXTURE_BYTES_MOBILE = 64 * 1024 * 1024;
+const MAX_TEXTURE_BYTES_DESKTOP = 144 * 1024 * 1024;
+const MAX_TEXTURE_BYTES_MOBILE = 96 * 1024 * 1024;
 
 interface CachedTexture {
   texture: WebGLTexture;

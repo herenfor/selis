@@ -30,8 +30,8 @@ interface FlipBitmapEntry {
   bytes: number;
 }
 
-const MAX_FLIP_BITMAPS = 8;
-const MAX_FLIP_BYTES = 64 * 1024 * 1024;
+const MAX_FLIP_BITMAPS = 6;
+const MAX_FLIP_BYTES = 96 * 1024 * 1024;
 const RETRY_MS = [90, 240];
 
 /**
@@ -188,6 +188,7 @@ export interface FullBleedFlipCaptureOptions {
   readonly paintRevision?: () => number;
   readonly snapshotBlocked?: boolean;
   readonly hasPhotoBackground?: boolean;
+  readonly spread?: boolean;
   readonly snapshotProvider?: SnapshotProvider;
 }
 
@@ -475,7 +476,8 @@ export class FlipViewportCapture {
       photoBackground: this.photoBackground,
       checkOwnViewer: true,
     });
-    if (!needsSafeAreaBleed(layout) || Math.abs(layout!.swipeOffset) > 0.5) return;
+    const wantsFullBleedCapture = Boolean(layout?.fullBleed) && (needsSafeAreaBleed(layout) || Boolean(this.options.spread));
+    if (!wantsFullBleedCapture || Math.abs(layout!.swipeOffset) > 0.5) return;
     const resolvedLayout = layout!;
     const resolved = this.resolveKey(resolvedLayout);
     if (!resolved || this.pool.has(resolved.key, "native")) return;
@@ -514,25 +516,36 @@ function drawCroppedFace(
   fullW: number,
   fullH: number,
 ): boolean {
-  const targetW = half === "full" ? fullW : Math.max(1, Math.round(fullW / 2));
-  if (canvas.width !== targetW || canvas.height !== fullH) {
-    canvas.width = targetW;
-    canvas.height = fullH;
+  const bmpW = source.width || fullW;
+  const bmpH = source.height || fullH;
+  if (half === "full") {
+    const targetW = Math.max(1, bmpW);
+    const targetH = Math.max(1, bmpH);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = typeof canvas.getContext === "function"
+      ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
+      : null;
+    if (!ctx) return false;
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+    return true;
+  }
+  const mid = Math.floor(bmpW / 2);
+  const srcX = half === "right" ? mid : 0;
+  const srcW = Math.max(1, half === "right" ? bmpW - mid : mid);
+  const targetH = Math.max(1, bmpH);
+  // Size canvas to the exact integer crop (srcW === canvas.width) to avoid bilinear resampling.
+  if (canvas.width !== srcW || canvas.height !== targetH) {
+    canvas.width = srcW;
+    canvas.height = targetH;
   }
   const ctx = typeof canvas.getContext === "function"
     ? (canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d"))
     : null;
   if (!ctx) return false;
-  if (half === "full") {
-    ctx.drawImage(source, 0, 0, targetW, fullH);
-    return true;
-  }
-  const bmpW = source.width || fullW;
-  const bmpH = source.height || fullH;
-  const mid = Math.floor(bmpW / 2);
-  const srcX = half === "right" ? mid : 0;
-  const srcW = Math.max(1, half === "right" ? bmpW - mid : mid);
-  ctx.drawImage(source, srcX, 0, srcW, bmpH, 0, 0, targetW, fullH);
+  ctx.drawImage(source, srcX, 0, srcW, bmpH, 0, 0, srcW, targetH);
   return true;
 }
 

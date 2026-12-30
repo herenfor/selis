@@ -610,7 +610,7 @@ describe("CurlPageMotion", () => {
 
   it.each(["oversized", "upload", "rejected", "WebGL unavailable"])("rejects a bad warmup (%s) and never waits on input", async failure => {
     const f = fixture();
-    if (failure === "oversized") Object.assign(f.bitmap, { width: 2000, height: 2000 });
+    if (failure === "oversized") Object.assign(f.bitmap, { width: 2500, height: 2000 });
     if (failure === "upload") f.gl.texImage2D.mockImplementationOnce(() => { throw new Error("upload failed"); });
     if (failure === "rejected") f.snapshotProvider.mockRejectedValueOnce(Error());
     if (failure === "WebGL unavailable") f.createRenderer.mockImplementation(() => { throw Error(); });

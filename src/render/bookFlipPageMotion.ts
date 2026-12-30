@@ -74,6 +74,7 @@ export class BookFlipPageMotion implements PageMotionSurfaceDriver {
         paintRevision: options.paintRevision,
         snapshotBlocked: options.snapshotBlocked,
         hasPhotoBackground: this.hasPhotoBackground,
+        spread: options.columnsPerScreen >= 2,
       });
     }
   }

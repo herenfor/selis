@@ -1354,6 +1354,87 @@ describe("rasterizePageToCanvas", () => {
     expect(mock.matrixTransforms).toHaveLength(1);
     expect(mock.fillRectTransforms.find((r) => r.fillStyle === "#445566")).toBeDefined();
   });
+
+  it("calibrates CJK/Latin baselines against Blink strut metrics, caches per font, and tightens negative horizontal deficits", () => {
+    const doc = setupDocument(
+      '<html><body><div id="viewer"><p id="p1">第一行中文测试</p><p id="p2">第二行中文测试</p><p id="p3">LatinLine</p></div></body></html>',
+      {
+        defaultStyle: { fontSize: "14px", fontFamily: "Segoe UI, Noto Sans CJK SC, sans-serif", textAlign: "justify-all" },
+        rangeRects: (node) => {
+          const text = node.nodeType === 3 ? (node as Text).data : "";
+          if (text === "中") return [{ left: -99999, top: 10, width: 14, height: 20.71 }];
+          if (text === "Hg") return [{ left: -99999, top: 10, width: 16, height: 20 }];
+          if (text === "第一行中文测试") return [{ left: 20, top: 50, width: 100, height: 20.71 }];
+          if (text === "第二行中文测试") return [{ left: 20, top: 80, width: 100, height: 20.71 }];
+          if (text === "LatinLine") return [{ left: 20, top: 110, width: 66, height: 20 }];
+          return [];
+        },
+      },
+    );
+
+    // Instrument createElement to return Blink strut rects for the baseline probe.
+    let probeCreates = 0;
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = ((tag: string) => {
+      const el = origCreate(tag);
+      if (tag.toLowerCase() === "span") {
+        (el as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect = () => {
+          const parentText = el.parentElement?.textContent ?? "";
+          if (parentText.includes("中")) {
+            return makeDomRect({ left: -99999, top: 10 + 16.47, width: 0, height: 0 });
+          }
+          return makeDomRect({ left: -99999, top: 10 + 15.0, width: 0, height: 0 });
+        };
+        const origSetAttr = el.setAttribute.bind(el);
+        el.setAttribute = (k: string, v: string) => {
+          if (k === "data-reader-flip-layer") probeCreates++;
+          origSetAttr(k, v);
+        };
+      }
+      return el;
+    }) as typeof doc.createElement;
+
+    const viewer = doc.getElementById("viewer")!;
+    Object.defineProperty(viewer, "scrollLeft", { configurable: true, value: 0 });
+    // charWidth = 15 -> 7 CJK chars measure 105px vs Blink rect.width = 100px (deficit = -5px)!
+    const recordedSpacing: Array<{ text: string; letterSpacing: string }> = [];
+    const mock = createMock2dContext({ ascent: 15, charWidth: 15 });
+    const origFillText = mock.ctx.fillText;
+    mock.ctx.fillText = vi.fn((text: string, x: number, y: number) => {
+      recordedSpacing.push({ text, letterSpacing: mock.ctx.letterSpacing });
+      origFillText(text, x, y);
+    });
+
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 300,
+        contentOffsetX: 0,
+        contentOffsetY: 0,
+        contentWidth: 400,
+        contentHeight: 300,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    // 1. CJK lines use calibrated Blink ascent (16.47) instead of Latin fontBoundingBoxAscent (15).
+    expect(mock.fillTexts[0].y).toBeCloseTo(50 + 16.47, 2);
+    expect(mock.fillTexts[1].y).toBeCloseTo(80 + 16.47, 2);
+    // 2. Latin line uses Latin calibrated ascent (15.0).
+    expect(mock.fillTexts[2].y).toBeCloseTo(110 + 15.0, 2);
+    // 3. Probe ran once for CJK and once for Latin (cached across second CJK line!) and cleaned up.
+    expect(probeCreates).toBe(2);
+    expect(doc.body.querySelector("[data-reader-flip-layer]")).toBeNull();
+    // 4. Negative deficit (-5px across 6 gaps = -0.83px) tightened CJK lines and reset to 0px afterward.
+    expect(recordedSpacing[0].letterSpacing).toBe("-0.83px");
+    expect(recordedSpacing[1].letterSpacing).toBe("-0.83px");
+    expect(mock.ctx.letterSpacing).toBe("0px");
+  });
 });
 
 describe("CurlGL.setTransientPageTexture", () => {

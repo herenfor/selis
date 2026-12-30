@@ -21,7 +21,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-private const val MAX_PIXELS = 2_600_000
+private const val MAX_PIXELS = 4_200_000
 
 @InvokeArg
 class ReaderSnapshotArgs {
@@ -136,8 +136,8 @@ class ReaderSnapshotController(private val activity: Activity) {
       worker.execute {
         val limit = args.maxPixels.coerceIn(1, MAX_PIXELS)
         val scale = min(1.0, sqrt(limit.toDouble() / width / height))
-        val w = (width * scale).toInt().coerceIn(1, limit)
-        val h = (height * scale).toInt().coerceIn(1, limit / w)
+        val w = (width * scale).roundToInt().coerceIn(1, limit)
+        val h = (height * scale).roundToInt().coerceIn(1, limit / w)
         val bitmap = try {
           Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         } catch (_: OutOfMemoryError) {
@@ -200,7 +200,7 @@ class ReaderSnapshotController(private val activity: Activity) {
       worker.execute {
         val delivered = try {
           val bytes = ByteArrayOutputStream(128 * 1024)
-          bitmap.compress(Bitmap.CompressFormat.JPEG, 92, bytes) &&
+          bitmap.compress(Bitmap.CompressFormat.JPEG, 97, bytes) &&
             ReaderSnapshotNative.deliver(ticket, bytes.toByteArray(), bitmap.width, bitmap.height)
         } catch (_: RuntimeException) {
           false
