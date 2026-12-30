@@ -560,6 +560,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
     latestRenderSettingsRef,
     turnMotionRef,
     hasPhotoBackgroundRef,
+    leafSlotRef: ribbons.leafSlotRef,
     preloadAllowedRef,
     livePreviewRef,
     tabSuspendedRef,
@@ -918,7 +919,7 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
 
   const vp = parseViewport(book.viewport);
   const overlayInputActive = props.inputPaused === true;
-  const overlayStandby = !book.fixedLayout && isOverlayMotion(turnMode);
+  const overlayStandby = !book.fixedLayout && !props.leafSlot && isOverlayMotion(turnMode);
 
   return (
     <>

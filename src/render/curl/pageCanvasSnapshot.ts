@@ -308,6 +308,35 @@ function getElementVisibleRects(el: Element, p: PaintContext, singleBox: boolean
   return rects.filter((r) => isRectVisible(r, p.shiftX, p.contentWidth, p.contentHeight, 4));
 }
 
+function parse2dTransformMatrix(
+  transform: string | undefined,
+): [number, number, number, number, number, number] | "3d" | null {
+  const trimmed = transform?.trim();
+  if (!trimmed || trimmed === "none") return null;
+  if (trimmed.startsWith("matrix3d(")) return "3d";
+  if (!trimmed.startsWith("matrix(") || !trimmed.endsWith(")")) return null;
+  const parts = trimmed.slice(7, -1).split(",");
+  if (parts.length !== 6) return null;
+  const nums: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const token = parts[i].trim();
+    if (!token) return null;
+    const value = Number(token);
+    if (!Number.isFinite(value)) return null;
+    nums.push(value);
+  }
+  const [a, b, c, d, tx, ty] = nums;
+  if (
+    Math.abs(a - 1) < 1e-4 &&
+    Math.abs(b) < 1e-4 &&
+    Math.abs(c) < 1e-4 &&
+    Math.abs(d - 1) < 1e-4
+  ) {
+    return null;
+  }
+  return [a, b, c, d, tx, ty];
+}
+
 function paintElementBox(el: Element, cs: ExtendedStyle, p: PaintContext): void {
   const hasBg = isVisibleColor(cs.backgroundColor);
   const topW = cs.borderTopStyle === "none" || cs.borderTopStyle === "hidden" ? 0 : parsePx(cs.borderTopWidth);
@@ -323,8 +352,8 @@ function paintElementBox(el: Element, cs: ExtendedStyle, p: PaintContext): void 
 
   if (!hasBg && !hasBorder && !isHr) return;
 
-  const rects = getElementVisibleRects(el, p, isHr);
-  if (rects.length === 0) return;
+  const xform = parse2dTransformMatrix(cs.transform);
+  if (xform === "3d") return;
 
   const { ctx, shiftX, contentOffsetX, contentOffsetY } = p;
   const fallbackRadius = parsePx(cs.borderRadius);
@@ -334,12 +363,7 @@ function paintElementBox(el: Element, cs: ExtendedStyle, p: PaintContext): void 
   const bl = parsePx(cs.borderBottomLeftRadius) || fallbackRadius;
   const hasRadius = tl > 0.5 || tr > 0.5 || br > 0.5 || bl > 0.5;
 
-  for (const r of rects) {
-    const x = contentOffsetX + r.left + shiftX;
-    const y = contentOffsetY + r.top;
-    const w = r.width;
-    const h = r.height;
-
+  const drawBox = (x: number, y: number, w: number, h: number): void => {
     if (hasBg) {
       ctx.fillStyle = cs.backgroundColor;
       if (hasRadius) {
@@ -367,6 +391,35 @@ function paintElementBox(el: Element, cs: ExtendedStyle, p: PaintContext): void 
       ctx.fillStyle = isVisibleColor(cs.color) ? cs.color : "rgba(128, 128, 128, 0.45)";
       ctx.fillRect(x, y + Math.max(0, (h - 1) * 0.5), w, Math.max(1, Math.min(2, h)));
     }
+  };
+
+  if (Array.isArray(xform)) {
+    if (typeof ctx.transform !== "function") return;
+    const ow = (el as HTMLElement).offsetWidth || 0;
+    const oh = (el as HTMLElement).offsetHeight || 0;
+    const bbox = typeof el.getBoundingClientRect === "function" ? toBoxRect(el.getBoundingClientRect()) : null;
+    if (!(ow > 0 && oh > 0) || !bbox || !isRectVisible(bbox, shiftX, p.contentWidth, p.contentHeight, 4)) {
+      return;
+    }
+    const cx = contentOffsetX + bbox.left + shiftX + bbox.width * 0.5;
+    const cy = contentOffsetY + bbox.top + bbox.height * 0.5;
+    const [a, b, c, d] = xform;
+    ctx.save();
+    try {
+      ctx.translate(cx, cy);
+      ctx.transform(a, b, c, d, 0, 0);
+      drawBox(-ow * 0.5, -oh * 0.5, ow, oh);
+    } finally {
+      ctx.restore();
+    }
+    return;
+  }
+
+  const rects = getElementVisibleRects(el, p, isHr);
+  if (rects.length === 0) return;
+
+  for (const r of rects) {
+    drawBox(contentOffsetX + r.left + shiftX, contentOffsetY + r.top, r.width, r.height);
   }
 }
 
@@ -1143,10 +1196,25 @@ function applyDimOverlay(
 }
 
 /**
- * Per-document scratch canvas cache so Canvas 2D `ctx.font` resolves `@font-face` rules
- * loaded in `viewer.ownerDocument.fonts` (the chapter iframe) rather than the outer app shell.
+ * Bounded per-document scratch canvas LRU cache so Canvas 2D `ctx.font` resolves `@font-face`
+ * rules loaded in `viewer.ownerDocument.fonts` without retaining dead 10+ MiB backing stores
+ * across resident chapter iframes. At most 2 documents are rasterized together during a spread.
  */
-const docScratchCanvases = new WeakMap<Document, HTMLCanvasElement>();
+const MAX_DOC_SCRATCH_CANVASES = 2;
+const docScratchCanvases = new Map<Document, HTMLCanvasElement>();
+
+function releaseCanvasBackingStore(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+/** Release all cached per-document scratch canvas backing stores immediately. */
+export function releaseDocumentScratchCanvases(): void {
+  for (const canvas of docScratchCanvases.values()) {
+    releaseCanvasBackingStore(canvas);
+  }
+  docScratchCanvases.clear();
+}
 
 function read2dContext(canvas: HTMLCanvasElement): CanvasSpacingContext | null {
   return (
@@ -1161,18 +1229,48 @@ function acquireDocumentCanvas(
   width: number,
   height: number,
 ): { canvas: HTMLCanvasElement; ctx: CanvasSpacingContext } | null {
+  for (const [entryDoc, entryCanvas] of docScratchCanvases) {
+    if (!entryDoc.defaultView) {
+      releaseCanvasBackingStore(entryCanvas);
+      docScratchCanvases.delete(entryDoc);
+    }
+  }
   if (!doc.defaultView || typeof doc.createElement !== "function") return null;
-  let canvas = docScratchCanvases.get(doc);
-  if (!canvas) {
-    canvas = doc.createElement("canvas");
-    docScratchCanvases.set(doc, canvas);
+
+  const existing = docScratchCanvases.get(doc);
+  if (existing) {
+    if (existing.width !== width || existing.height !== height) {
+      existing.width = width;
+      existing.height = height;
+    }
+    const ctx = read2dContext(existing);
+    if (!ctx) {
+      releaseCanvasBackingStore(existing);
+      docScratchCanvases.delete(doc);
+      return null;
+    }
+    docScratchCanvases.delete(doc);
+    docScratchCanvases.set(doc, existing);
+    return { canvas: existing, ctx };
+  }
+
+  const canvas = doc.createElement("canvas");
+  const ctx = read2dContext(canvas);
+  if (!ctx) return null;
+
+  while (docScratchCanvases.size >= MAX_DOC_SCRATCH_CANVASES) {
+    const oldest = docScratchCanvases.entries().next();
+    if (oldest.done) break;
+    const [oldDoc, oldCanvas] = oldest.value;
+    releaseCanvasBackingStore(oldCanvas);
+    docScratchCanvases.delete(oldDoc);
   }
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
-  const ctx = read2dContext(canvas);
-  return ctx ? { canvas, ctx } : null;
+  docScratchCanvases.set(doc, canvas);
+  return { canvas, ctx };
 }
 
 /**

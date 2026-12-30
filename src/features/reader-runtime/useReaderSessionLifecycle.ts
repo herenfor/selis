@@ -6,6 +6,7 @@ import type { Stamp } from "../../core/portableState/portable-register-core";
 import type { ChapterState } from "../../render/paginator";
 import { normalizeTurnAnimation, type ReaderSettings } from "../../render/settings";
 import { resetFlipSnapshotPool } from "../../render/bookFlipFullBleed";
+import { releaseDocumentScratchCanvases } from "../../render/curl/pageCanvasSnapshot";
 import { resetCurlRendererPool, warmCurlRendererPool } from "../../render/curl/curlRenderPool";
 import type { RuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import { useKeepAliveTabRuntime } from "./readerTabs";
@@ -290,6 +291,14 @@ export function useReaderSessionLifecycle({
     if (typeof document === "undefined" || !flipPoolActive || !bookKey) return;
     resetFlipSnapshotPool(document, { dispose: false });
   }, [bookKey, flipPoolActive]);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!curlPoolActive && !flipPoolActive) releaseDocumentScratchCanvases();
+  }, [curlPoolActive, flipPoolActive]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !bookKey) return;
+    releaseDocumentScratchCanvases();
+  }, [bookKey]);
 
   // A11：多本书标签页。只挂一个阅读器：切标签 = 走现有“返回书架”保存并释放当前书，
   // 等会话清理 effect 提交后再走现有“从书架打开”。阅读层与分页器不感知标签。

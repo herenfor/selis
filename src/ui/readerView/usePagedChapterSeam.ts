@@ -54,7 +54,8 @@ export interface PagedChapterSeamContext {
   readonly backgroundHeld: () => boolean;
   readonly approachingChapterEdge: () => boolean;
   readonly getLeafSlot: () => SpreadLeafSlot | undefined;
-  readonly getExternalSeam: () => ((direction: 1 | -1) => ExternalSeam | null) | undefined;
+  readonly getExternalSeam: () =>
+    ((direction: 1 | -1, options?: { readonly deferIfPreparing?: boolean }) => ExternalSeam | "deferred" | null) | undefined;
 }
 
 const externalSeamCleanupListeners = new WeakMap<ChapterSeam, Set<() => void>>();
@@ -234,14 +235,15 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
   };
 
   /** 在章边开始一次联动：相邻章先摆到旁边一屏，再在同一任务内显示出来。 */
-  const startSeam = (direction: 1 | -1): ChapterSeam | null => {
+  const acquireSeam = (direction: 1 | -1, deferIfPreparing: boolean): ChapterSeam | "deferred" | null => {
     if (liveSeam()) return null;
     const slot = seamNeighborSlot(direction);
     if (!slot) {
       const externalFactory = ctx.getExternalSeam();
       if (!externalFactory || !seamEdgeSlot(direction)) return null;
       clearSeamPrewarm();
-      const external = externalFactory(direction);
+      const external = externalFactory(direction, deferIfPreparing ? { deferIfPreparing: true } : undefined);
+      if (external === "deferred") return "deferred";
       if (!external || external.seam.done) return null;
       ctx.seamRef.current = {
         seam: external.seam, slot: null, track: [], origin: 0, external, targetIndex: external.targetIndex,
@@ -347,9 +349,15 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     return seam;
   };
 
-  /** 按键/点按/滚轮在章边：联动到相邻章；不满足条件时返回 false，走原换章过渡。 */
+  const startSeam = (direction: 1 | -1): ChapterSeam | null => {
+    const acquired = acquireSeam(direction, false);
+    return acquired === "deferred" ? null : acquired;
+  };
+
+  /** 按键/点按/滚轮在章边：联动到相邻章；正在预热时由外层挂起等待，不退化为冷切换。 */
   const startSeamTurn = (direction: 1 | -1): boolean => {
-    const seam = startSeam(direction);
+    const seam = acquireSeam(direction, true);
+    if (seam === "deferred") return true;
     if (!seam) return false;
     const external = ctx.seamRef.current?.external;
     if ((external ? external.input.turn(direction) : seam.turn(++ctx.motionInputIdRef.current, direction)) === "moving") return true;

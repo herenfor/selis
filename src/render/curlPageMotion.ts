@@ -20,7 +20,7 @@ export type CurlPageMotionOptions = BookFlipPageMotionOptions & SnapshotOptions;
 export interface ChapterSeamCurlSheet {
   readonly sheet: WarmSheet;
   /** Bind the other face once the later document is ready (possibly after a cold load). */
-  setLaterSource?(source: CurlPageSource): boolean;
+  setLaterSource?(source: CurlPageSource, options?: { readonly cacheOnly?: boolean }): boolean;
   readonly pointer?: { readonly anchor: number; readonly current: number };
   setPointerListener?(listener: ((anchor: number, current: number) => void) | null): void;
   release(): void;
@@ -184,11 +184,16 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     }
   }
 
-  takeChapterSeamSheet(source?: CurlPageSource): ChapterSeamCurlSheet | null {
+  takeChapterSeamSheet(
+    source?: CurlPageSource,
+    options?: { readonly cacheOnly?: boolean },
+  ): ChapterSeamCurlSheet | null {
     if (this.disposed || this.turn || this.fallback.active || this.leasedSheet || !this.snapshot) {
       return null;
     }
-    const sheet = this.snapshot.takeWarmSheet(undefined, source ?? this.joinedSource(this.options.read()));
+    const cacheOnly = options?.cacheOnly === true;
+    const takeOpts = cacheOnly ? { cacheOnly: true } : undefined;
+    const sheet = this.snapshot.takeWarmSheet(undefined, source ?? this.joinedSource(this.options.read()), takeOpts);
     if (!sheet) {
       this.snapshot.settled();
       return null;
@@ -198,8 +203,19 @@ export class CurlPageMotion implements PageMotionSurfaceDriver {
     this.leasedSheet = lease;
     return {
       sheet,
-      setLaterSource: this.options.columnsPerScreen >= 2 ? later => {
-        if (lease.released || !this.snapshot?.take(later.offset, later, "later")) return false;
+      setLaterSource: this.options.columnsPerScreen >= 2 ? (later, laterOptions) => {
+        const laterCacheOnly = laterOptions?.cacheOnly ?? cacheOnly;
+        if (
+          lease.released ||
+          !this.snapshot?.take(
+            later.offset,
+            later,
+            "later",
+            laterCacheOnly ? { cacheOnly: true } : undefined,
+          )
+        ) {
+          return false;
+        }
         sheet.spread = true;
         return true;
       } : undefined,

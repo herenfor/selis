@@ -1,4 +1,4 @@
-import { effectivePageProgression } from "../render/settings";
+import { effectivePageProgression, normalizeTurnAnimation } from "../render/settings";
 import { pageAxisSign } from "../render/pagedDirection";
 import { installPagedSwipe } from "../render/pagedSwipe";
 import { installPlainTap, type PlainTapHandlers } from "../render/plainTap";
@@ -45,24 +45,32 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
       coldTurnTimerRef.current = null;
     }
   };
+  const latest = useRef(props);
+  latest.current = props;
   // Leaves keep the existing gesture/release controller; only the visual
   // fallback is projected onto the whole spread, never an individual iframe.
   const boundaryPreview = (preview: BoundarySwipePreview | null) => {
+    const mode = normalizeTurnAnimation(latest.current.settings.turnAnimation);
+    const activePreview = mode === "flip" || mode === "curl" ? null : preview;
     clearColdTurnTimer();
     const surface = swipeSurface.current;
     const hint = swipeHint.current;
     if (surface) {
-      surface.classList.toggle("is-dragging", preview !== null);
-      if (preview) surface.style.translate = `${preview.offset}px 0`;
+      surface.classList.toggle("is-dragging", activePreview !== null);
+      if (activePreview) surface.style.translate = `${activePreview.offset}px 0`;
       else surface.style.removeProperty("translate");
     }
     if (hint) {
-      hint.style.opacity = String(preview?.opacity ?? 0);
-      hint.dataset.direction = preview?.direction ?? "next";
-      hint.dataset.ready = String(preview?.ready ?? false);
-      hint.textContent = preview?.text ?? "";
+      hint.style.opacity = String(activePreview?.opacity ?? 0);
+      hint.dataset.direction = activePreview?.direction ?? "next";
+      hint.dataset.ready = String(activePreview?.ready ?? false);
+      hint.textContent = activePreview?.text ?? "";
     }
   };
+  useEffect(() => {
+    boundaryPreview(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- boundaryPreview only touches refs.
+  }, [props.settings.turnAnimation]);
   const states = useRef(new Map<number, ChapterState>());
   const displayed = useRef(new Set<number>());
   const outerWheel = useRef(new WheelTurnAccumulator());
@@ -107,8 +115,6 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   const owesDisplayReady = useRef(false);
   /** 第二章挪到另一格的距离（= 第二章自己已提交几何的栏步长）；确认前为 null。 */
   const [step, setStep] = useState<number | null>(null);
-  const latest = useRef(props);
-  latest.current = props;
   const active = () => latest.current.spineIndex === latest.current.spread.left ? leftHandle.current : rightHandle.current;
   const getCurlSource = (): ReturnType<NonNullable<ReaderHandle["getCurlSource"]>> => {
     const first = leftHandle.current?.getCurlSource?.();
@@ -182,7 +188,11 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     p.idleGate?.noteInput();
     traceHandoff?.({ event: "intent", chapter: p.spineIndex, target, direction: dir, reason: "chapter-boundary" });
     // 相邻显示已在外层排好：两层一起滑过去，落定后由外层提交换章。
-    const external = p.externalSeam?.(dir) ?? null;
+    const external = p.externalSeam?.(dir, { deferIfPreparing: true }) ?? null;
+    if (external === "deferred") {
+      boundaryPreview(null);
+      return;
+    }
     if (external) {
       boundaryPreview(null);
       const result = external.input.turn(dir);
@@ -215,7 +225,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
   // eslint-disable-next-line react-hooks/exhaustive-deps -- cancelPairSeam only touches refs.
   useEffect(() => cancelPairSeam, []);
   // 叶子里的拖动在章边接到同一个外层联动（叶子不预读，没有自己的相邻章）。
-  const leafExternalSeam = (dir: 1 | -1): ExternalSeam | null => latest.current.externalSeam?.(dir) ?? null;
+  const leafExternalSeam: NonNullable<ReaderViewProps["externalSeam"]> = (dir, options) =>
+    latest.current.externalSeam?.(dir, options) ?? null;
   // Body taps in either leaf turn the pair, like its outer bands.
   const turnRef = useRef(turn);
   turnRef.current = turn;
@@ -318,7 +329,8 @@ export const ImageSpreadReaderView = forwardRef<ReaderHandle, Props>(function Im
     // 一组只有一屏：排好并显示就绪就能作为联动的任一侧。
     seamReady: () => readyRef.current,
     getCurlSource,
-    takeCurlSheet: source => leftHandle.current?.takeCurlSheet?.(source ?? getCurlSource() ?? undefined) ?? null,
+    takeCurlSheet: (source, options) =>
+      leftHandle.current?.takeCurlSheet?.(source ?? getCurlSource() ?? undefined, options) ?? null,
     screenBookmarks: (bookmarks) => {
       const leaves = [leftHandle.current, rightHandle.current];
       const pages = leaves.flatMap((leaf, lane) => (leaf?.screenBookmarks?.(bookmarks)?.pages ?? [])

@@ -347,6 +347,14 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       return;
     }
     if (opts.liveSeam() && !opts.seamRef.current?.drag) opts.abortSeam();
+    const mode = opts.resolvedTurnAnimation();
+    if (mode === "flip" || mode === "curl") {
+      opts.coldSwipeRef.current = null;
+      props.onBoundarySwipePreview?.(null);
+      resetSwipeStyles(main);
+      if (opts.swipeHintRef.current) opts.swipeHintRef.current.textContent = "";
+      return;
+    }
     const canTurn = Boolean(
       p &&
         (direction === 1

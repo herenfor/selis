@@ -675,4 +675,45 @@ describe("ChapterSeam", () => {
     expect(current.styleValue("visibility")).toBeNull();
     expect(neighbor.styleValue("visibility")).toBeNull();
   });
+
+  it("expediteIfSettlingToward expedites only same-direction settling, never idle/dragging/spring-back/opposite/disposed", async () => {
+    const forward = seam(1);
+    expect(forward.instance.expediteIfSettlingToward(1)).toBe(false);
+    expect(forward.instance.expediteIfSettlingToward(-1)).toBe(false);
+    expect(forward.current.speed).not.toHaveBeenCalled();
+
+    const ticket = forward.instance.beginDrag(1)!;
+    forward.instance.drag(ticket, -200);
+    expect(forward.instance.expediteIfSettlingToward(1)).toBe(false);
+    expect(forward.instance.expediteIfSettlingToward(-1)).toBe(false);
+    expect(forward.current.speed).not.toHaveBeenCalled();
+
+    // Springing back to currentPage (targetPage === currentPage) must not expedite.
+    expect(forward.instance.release(ticket, 0, null)).toBe(true);
+    expect(forward.instance.expediteIfSettlingToward(1)).toBe(false);
+    expect(forward.instance.expediteIfSettlingToward(-1)).toBe(false);
+    expect(forward.current.speed).not.toHaveBeenCalled();
+    await forward.finishAll();
+
+    // Settling forward: opposite direction returns false, same direction expedites.
+    expect(forward.instance.turn(1, 1)).toBe("moving");
+    expect(forward.instance.expediteIfSettlingToward(-1)).toBe(false);
+    expect(forward.current.speed).not.toHaveBeenCalled();
+    expect(forward.instance.expediteIfSettlingToward(1)).toBe(true);
+    expect(forward.current.speed).toHaveBeenCalledWith(15);
+    expect(forward.neighbor.speed).toHaveBeenCalledWith(15);
+
+    forward.instance.dispose();
+    expect(forward.instance.expediteIfSettlingToward(1)).toBe(false);
+
+    // Settling backward: matches -1 only.
+    const backward = seam(-1);
+    expect(backward.instance.turn(1, -1)).toBe("moving");
+    expect(backward.instance.expediteIfSettlingToward(1)).toBe(false);
+    expect(backward.current.speed).not.toHaveBeenCalled();
+    expect(backward.instance.expediteIfSettlingToward(-1)).toBe(true);
+    expect(backward.current.speed).toHaveBeenCalledWith(15);
+    expect(backward.neighbor.speed).toHaveBeenCalledWith(15);
+    backward.instance.dispose();
+  });
 });

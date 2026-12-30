@@ -1992,12 +1992,13 @@ describe("ReaderView preload settings lifecycle", () => {
       surface.dispatchEvent(event);
     };
 
-    // Short drag bounce-back: onPreview(null) still runs after onGestureEnd and animates back without freezing.
+    // Opposite-direction catch + short drag bounce-back: onPreview(null) still runs after onGestureEnd and animates back without freezing.
     const animCountBeforeShort = animations.length;
     await act(async () => {
       dispatchTouch("touchstart", 300, 200);
-      dispatchTouch("touchmove", 280, 200);
-      dispatchTouch("touchend", 280, 200);
+      dispatchTouch("touchmove", 320, 200);
+      dispatchTouch("touchmove", 285, 200);
+      dispatchTouch("touchend", 285, 200);
     });
     expect(animations.length).toBeGreaterThan(animCountBeforeShort);
 

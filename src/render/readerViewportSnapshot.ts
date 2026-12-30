@@ -174,7 +174,6 @@ export function resolveSurfaceLayoutForIframe(
     appEl.dataset.mobileReader === "true" &&
     appEl.dataset.shell !== "desktop" &&
     !doc.querySelector?.(".titlebar-reader:not(.is-mobile-compact)") &&
-    !iframe.closest?.(".reader-image-leaf") &&
     viewportWidth !== undefined && viewportWidth > 0 &&
     viewportHeight !== undefined && viewportHeight > 0 &&
     Math.abs(restLeft) <= 1.5 &&
@@ -369,12 +368,40 @@ export interface WarmCurlPageOptions {
   readonly signal?: AbortSignal;
   readonly hasPhotoBackground?: boolean;
   readonly getLatestRevision?: () => number;
+  readonly layoutOverride?: SurfaceLayout;
+}
+
+/**
+ * Pure non-mutating check against the shared `CurlRenderPool` GPU LRU using the exact same
+ * `resolveSurfaceLayoutForIframe` + `buildCurlTextureKey` contract as `warmCurlPageSource` and `take()`.
+ */
+export function hasCachedCurlSpread(
+  iframe: HTMLIFrameElement,
+  source: CurlPageSource,
+  options?: { readonly layoutOverride?: SurfaceLayout },
+): boolean {
+  const outerDoc = iframe.ownerDocument;
+  if (!outerDoc || !iframe.isConnected || !source.viewer.isConnected) return false;
+  const pool = getCurlRenderPool(outerDoc);
+  const renderer = pool.currentRenderer;
+  if (pool.isContextLost || !renderer) return false;
+  const layout = options?.layoutOverride ?? resolveSurfaceLayoutForIframe(iframe, source.viewer, {
+    allowBlocked: true,
+    blocked: false,
+    photoBackground: false,
+    checkOwnViewer: false,
+  });
+  if (!layout) return false;
+  const key = buildCurlTextureKey(pool.sessionEpoch, source, layout, source.companion);
+  return renderer.hasPageTexture ? renderer.hasPageTexture(key, "dom") : false;
 }
 
 /**
  * Off-frame async DOM -> ImageBitmap -> shared WebGL2 GPU LRU warm-up.
  * Runs during book-open loading (while native PixelCopy is blocked by the veil)
  * and in idle slices for adjacent pages & preloaded frontmatter/neighbor chapters.
+ * Works identically for both full-bleed (mobile/tablet paged) and non-full-bleed
+ * (`pair` inside `.reader-image-leaf` or desktop PC) layouts.
  */
 export async function warmCurlPageSource(
   iframe: HTMLIFrameElement,
@@ -390,7 +417,7 @@ export async function warmCurlPageSource(
   const sessionEpoch = pool.sessionEpoch;
   const expectedCompanionRev = source.companion?.paintRevision;
 
-  const layout = resolveSurfaceLayoutForIframe(iframe, source.viewer, {
+  const layout = options?.layoutOverride ?? resolveSurfaceLayoutForIframe(iframe, source.viewer, {
     allowBlocked: true,
     blocked: false,
     photoBackground: false,
@@ -946,12 +973,16 @@ export class ReaderViewportSnapshot {
     }
   }
 
-  takeWarmSheet(offset?: number, sourceOverride?: CurlPageSource): WarmSheet | undefined {
-    if (sourceOverride) return this.take(offset ?? sourceOverride.offset, sourceOverride);
-    if (offset !== undefined) return this.take(offset);
+  takeWarmSheet(
+    offset?: number,
+    sourceOverride?: CurlPageSource,
+    options?: { readonly cacheOnly?: boolean },
+  ): WarmSheet | undefined {
+    if (sourceOverride) return this.take(offset ?? sourceOverride.offset, sourceOverride, "earlier", options);
+    if (offset !== undefined) return this.take(offset, undefined, "earlier", options);
     const snap = readSnapPosition(this.options.offsets, this.options.read());
     if (!snap) return;
-    return this.take(snap.snapLeft);
+    return this.take(snap.snapLeft, undefined, "earlier", options);
   }
 
   private acquirePoolLeaseIfNeeded(face: "earlier" | "later"): { canvas: HTMLCanvasElement; renderer: CurlRenderer } | undefined {
@@ -977,7 +1008,12 @@ export class ReaderViewportSnapshot {
     return { canvas: lease.canvas, renderer: lease.renderer };
   }
 
-  take(offset: number, sourceOverride?: CurlPageSource, face: "earlier" | "later" = "earlier"): WarmSheet | undefined {
+  take(
+    offset: number,
+    sourceOverride?: CurlPageSource,
+    face: "earlier" | "later" = "earlier",
+    options?: { readonly cacheOnly?: boolean },
+  ): WarmSheet | undefined {
     // A setting and a turn may arrive in the same task, before the observer fires.
     if (sourceOverride) {
       sourceOverride.flushMutations?.();
@@ -1035,6 +1071,8 @@ export class ReaderViewportSnapshot {
         }
       }
     }
+
+    if (options?.cacheOnly) return;
 
     // 2. Zero-Degrade Transient DOM->Canvas 2D Fallback (true cold miss only).
     const paperColor = paperBackground(activeDoc);

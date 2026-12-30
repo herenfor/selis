@@ -211,6 +211,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
     const motionMode = ctx.turnMotionRef.current;
     if (
       !ctx.initialCurlWarmDoneRef.current &&
+      !ctx.leafSlotRef.current &&
       !options?.seamless &&
       !state.empty &&
       (motionMode === "curl" || motionMode === "flip") &&

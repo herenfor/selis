@@ -26,8 +26,8 @@ export class SeamGestureInput implements SeamInputPort {
   constructor(private readonly options: Options) {}
 
   preview(dx: number | null, velocityPxPerMs?: number): void {
-    if (this.forwarding) return;
     const live = this.options.live();
+    if (this.forwarding && !live) return;
     if (!live) {
       this.drag = null;
       this.releaseVelocityPxPerMs = null;
@@ -42,6 +42,7 @@ export class SeamGestureInput implements SeamInputPort {
     }
     if (dx === null) {
       const drag = this.drag;
+      if (!drag) this.carriedPreview = null;
       const logicalVelocity = velocityPxPerMs !== undefined && Number.isFinite(velocityPxPerMs)
         ? -velocityPxPerMs * pageAxisSign(this.options.progression())
         : null;
@@ -61,8 +62,14 @@ export class SeamGestureInput implements SeamInputPort {
     if (this.drag?.seam !== live.seam) this.drag = null;
     const logicalDx = dx * pageAxisSign(this.options.progression());
     if (!this.drag) {
+      const dir: 1 | -1 = logicalDx < 0 ? 1 : -1;
+      if (live.seam.expediteIfSettlingToward?.(dir)) {
+        this.carriedPreview = dx;
+        return;
+      }
+      this.carriedPreview = null;
       this.options.pending(null);
-      const ticket = live.seam.beginDrag(logicalDx < 0 ? 1 : -1);
+      const ticket = live.seam.beginDrag(dir);
       if (ticket === null) return;
       this.drag = { seam: live.seam, ticket, samples: [] };
     }
@@ -84,7 +91,7 @@ export class SeamGestureInput implements SeamInputPort {
     const pending = "intent" in live ? live.intent.pendingDirection : live.pending;
     if (pending === -direction) {
       this.options.pending(null);
-      if (live.landed) this.carriedPreview = null;
+      this.carriedPreview = null;
       return "moving";
     }
     if (live.landed) {
@@ -94,10 +101,13 @@ export class SeamGestureInput implements SeamInputPort {
     }
     const drag = this.drag;
     this.drag = null;
+    this.carriedPreview = null;
     if (drag?.seam === live.seam) {
       const speed = this.releaseVelocityPxPerMs ?? releaseVelocity(drag.samples, performance.now());
       this.releaseVelocityPxPerMs = null;
-      this.options.pending(live.seam.releaseWouldOverflow(drag.ticket, direction) ? direction : null);
+      const shouldReserveOverflow =
+        direction === live.seam.direction && live.seam.releaseWouldOverflow(drag.ticket, direction);
+      this.options.pending(shouldReserveOverflow ? direction : null);
       live.seam.release(drag.ticket, direction, speed);
       return "moving";
     }

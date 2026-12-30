@@ -30,8 +30,8 @@ interface FlipBitmapEntry {
   bytes: number;
 }
 
-const MAX_FLIP_BITMAPS = 6;
-const MAX_FLIP_BYTES = 56 * 1024 * 1024;
+const MAX_FLIP_BITMAPS = 8;
+const MAX_FLIP_BYTES = 64 * 1024 * 1024;
 const RETRY_MS = [90, 240];
 
 /**
@@ -191,31 +191,90 @@ export interface FullBleedFlipCaptureOptions {
   readonly snapshotProvider?: SnapshotProvider;
 }
 
+function frameOfSource(source: CurlPageSource | null | undefined): HTMLIFrameElement | null {
+  return (source?.viewer?.ownerDocument?.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
+}
+
 /**
- * Off-frame full-bleed warm-up (book-open behind `.reader-opening` veil) for mobile/tablet
- * hardcover flips so the very first tap/volume-key turn hits the ImageBitmap cache in <1ms.
+ * Resolve the shared anchor iframe for cross-layer hardcover flips and spread pre-warming.
+ * Prefers a non-`.reader-image-leaf` iframe when available so mobile safe-area full-bleed
+ * resolves consistently across `PagedReaderView <-> ImageSpreadReaderView`, falling back to
+ * the primary unshifted left-leaf iframe for `pair <-> pair` seams.
  */
-export async function warmFlipPageSource(
+export function resolveFlipAnchorIframe(
+  earlier: CurlPageSource | null | undefined,
+  later: CurlPageSource | null | undefined,
+  direction: 1 | -1,
+): HTMLIFrameElement | null {
+  const earlierFrame = frameOfSource(earlier);
+  const laterFrame = frameOfSource(later);
+  const primaryFrame = direction === 1 ? (earlierFrame ?? laterFrame) : (laterFrame ?? earlierFrame);
+  const alternateFrame = primaryFrame === earlierFrame ? laterFrame : earlierFrame;
+  if (primaryFrame && !primaryFrame.closest?.(".reader-image-leaf")) return primaryFrame;
+  if (alternateFrame && !alternateFrame.closest?.(".reader-image-leaf")) return alternateFrame;
+  return primaryFrame;
+}
+
+export interface WarmFlipPageOptions {
+  readonly signal?: AbortSignal;
+  readonly hasPhotoBackground?: boolean;
+  readonly getLatestRevision?: () => number;
+  /**
+   * Set true for cross-layer / cross-chapter 2-column spread seams so devices without
+   * safe-area insets (fullscreen landscape tablets, desktop PC, `pair <-> pair` layers)
+   * also pre-warm into `FlipSnapshotPool`. Intra-chapter calls omit this so live DOM
+   * clones stay untouched.
+   */
+  readonly spreadSeam?: boolean;
+  readonly layoutOverride?: SurfaceLayout;
+}
+
+export function hasCachedFlipSpread(
   iframe: HTMLIFrameElement,
   source: CurlPageSource,
   options?: {
-    readonly signal?: AbortSignal;
-    readonly hasPhotoBackground?: boolean;
-    readonly getLatestRevision?: () => number;
+    readonly spreadSeam?: boolean;
+    readonly layoutOverride?: SurfaceLayout;
   },
-): Promise<boolean> {
-  const signal = options?.signal;
-  if (signal?.aborted || options?.hasPhotoBackground || typeof createImageBitmap !== "function") return false;
+): boolean {
   const outerDoc = iframe.ownerDocument;
   if (!outerDoc || !iframe.isConnected || !source.viewer.isConnected) return false;
-  const layout = resolveSurfaceLayoutForIframe(iframe, source.viewer, {
+  const pool = poolsByDocument.get(outerDoc);
+  if (!pool) return false;
+  const layout = options?.layoutOverride ?? resolveSurfaceLayoutForIframe(iframe, source.viewer, {
     allowBlocked: true,
     blocked: false,
     photoBackground: false,
     checkOwnViewer: false,
   });
-  if (!needsSafeAreaBleed(layout)) return false;
-  const resolvedLayout = layout!;
+  if (!layout) return false;
+  if (options?.spreadSeam === false && !needsSafeAreaBleed(layout)) return false;
+  const key = buildCurlTextureKey(pool.sessionEpoch, source, layout, source.companion);
+  return pool.has(key, "dom");
+}
+
+/**
+ * Off-frame full-bleed / spread-seam warm-up for hardcover flips so turns hit the
+ * `FlipSnapshotPool` ImageBitmap cache in <1ms without synchronous DOM rasterization.
+ */
+export async function warmFlipPageSource(
+  iframe: HTMLIFrameElement,
+  source: CurlPageSource,
+  options?: WarmFlipPageOptions,
+): Promise<boolean> {
+  const signal = options?.signal;
+  if (signal?.aborted || options?.hasPhotoBackground || typeof createImageBitmap !== "function") return false;
+  const outerDoc = iframe.ownerDocument;
+  if (!outerDoc || !iframe.isConnected || !source.viewer.isConnected) return false;
+  const layout = options?.layoutOverride ?? resolveSurfaceLayoutForIframe(iframe, source.viewer, {
+    allowBlocked: true,
+    blocked: false,
+    photoBackground: false,
+    checkOwnViewer: false,
+  });
+  if (!layout) return false;
+  if (!options?.spreadSeam && !needsSafeAreaBleed(layout)) return false;
+  const resolvedLayout = layout;
   const pool = getFlipSnapshotPool(outerDoc);
   const sessionEpoch = pool.sessionEpoch;
   const initialKey = buildCurlTextureKey(sessionEpoch, source, resolvedLayout, source.companion);
@@ -452,6 +511,7 @@ function paintFlipFaceCanvas(
   layout: SurfaceLayout,
   fallbackIframe: HTMLIFrameElement,
   paper: string,
+  cacheOnly = false,
 ): boolean {
   const outerDoc = fallbackIframe.ownerDocument;
   const pool = outerDoc ? getFlipSnapshotPool(outerDoc) : null;
@@ -477,6 +537,8 @@ function paintFlipFaceCanvas(
       }
     }
   }
+
+  if (cacheOnly) return false;
 
   const paintOne = (target: PageSource, lane?: 0 | 1, shift = 0): boolean => {
     const doc = target.viewer.ownerDocument;
@@ -788,8 +850,10 @@ export function createChapterSeamFullBleedFlip(options: {
   readonly spread: boolean;
   readonly direction: 1 | -1;
   readonly hasPhotoBackground?: boolean;
+  /** When true, require every needed face to already be warm in `FlipSnapshotPool` (zero sync raster). */
+  readonly cacheOnly?: boolean;
 }): ChapterSeamFlipSurface | null {
-  const { iframe, mountAnchor, earlier, later, progression, spread, direction, hasPhotoBackground } = options;
+  const { iframe, mountAnchor, earlier, later, progression, spread, direction, hasPhotoBackground, cacheOnly = false } = options;
   if (hasPhotoBackground) return null;
   if (spread && !later) return null;
 
@@ -801,6 +865,21 @@ export function createChapterSeamFullBleedFlip(options: {
   });
   if (!layout) return null;
   if (!spread && !needsSafeAreaBleed(layout)) return null;
+
+  if (cacheOnly) {
+    const outerDoc = iframe.ownerDocument;
+    const pool = outerDoc ? poolsByDocument.get(outerDoc) : undefined;
+    if (!pool) return null;
+    const isFaceWarm = (page: CurlPageSource): boolean =>
+      pool.has(buildCurlTextureKey(pool.sessionEpoch, page, layout, page.companion), "dom");
+    if (spread) {
+      const originSource = direction === 1 ? earlier : later!;
+      const targetSource = direction === 1 ? later! : earlier;
+      if (!isFaceWarm(originSource) || !isFaceWarm(targetSource)) return null;
+    } else if (!isFaceWarm(earlier)) {
+      return null;
+    }
+  }
 
   let mountTarget: FlipMountTarget | null = null;
   if (layout.fullBleed) {
@@ -861,8 +940,8 @@ export function createChapterSeamFullBleedFlip(options: {
     const targetSource = direction === 1 ? later : earlier;
     dom.stationary.node.style.left = right ? "0%" : "50%";
     dom.stationary.canvas.style.left = dom.verso.canvas.style.left = right ? "0%" : "-100%";
-    const stOk = paintFlipFaceCanvas(dom.stationary.canvas, originSource, layout, iframe, paper);
-    const vsOk = stOk && paintFlipFaceCanvas(dom.verso.canvas, targetSource, layout, iframe, paper);
+    const stOk = paintFlipFaceCanvas(dom.stationary.canvas, originSource, layout, iframe, paper, cacheOnly);
+    const vsOk = stOk && paintFlipFaceCanvas(dom.verso.canvas, targetSource, layout, iframe, paper, cacheOnly);
     if (vsOk) {
       const fc = dom.front.canvas;
       if (fc.width !== dom.stationary.canvas.width || fc.height !== dom.stationary.canvas.height) {
@@ -876,7 +955,7 @@ export function createChapterSeamFullBleedFlip(options: {
       }
     }
   } else {
-    ok = paintFlipFaceCanvas(dom.front.canvas, earlier, layout, iframe, paper);
+    ok = paintFlipFaceCanvas(dom.front.canvas, earlier, layout, iframe, paper, cacheOnly);
   }
 
   if (!ok) {

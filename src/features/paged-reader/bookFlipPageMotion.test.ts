@@ -2,7 +2,14 @@ import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopSettlePlan, PageMotionSession, settlePlan } from "../../render/pageMotion";
 import { BookFlipPageMotion } from "../../render/bookFlipPageMotion";
-import { createChapterSeamFullBleedFlip } from "../../render/bookFlipFullBleed";
+import {
+  createChapterSeamFullBleedFlip,
+  getFlipSnapshotPool,
+  hasCachedFlipSpread,
+  resetFlipSnapshotPool,
+  resolveFlipAnchorIframe,
+  warmFlipPageSource,
+} from "../../render/bookFlipFullBleed";
 import { FLIP_TAP_SINGLE_MS, FLIP_TAP_SPREAD_MS } from "../../render/bookFlipSurface";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
 
@@ -429,4 +436,186 @@ describe("BookFlipPageMotion", () => {
       expect(host.querySelector(".reader-flip-bleed-layer")).toBeNull();
     },
   );
+
+  it("resolveFlipAnchorIframe prefers non-.reader-image-leaf iframes across pair<->paged and falls back to primary left-leaf for pair<->pair", () => {
+    const { document: outerDoc } = parseHTML(
+      '<html><body><div class="reader-image-leaf"><iframe id="leaf-a"></iframe></div><div class="reader-image-leaf"><iframe id="leaf-b"></iframe></div><iframe id="paged"></iframe></body></html>',
+    );
+    const makeSource = (frameId: string) => {
+      const { document: doc } = parseHTML('<html><body><epub-viewer id="v"></epub-viewer></body></html>');
+      const frame = outerDoc.getElementById(frameId) as HTMLIFrameElement;
+      Object.defineProperty(doc, "defaultView", { value: { frameElement: frame } });
+      return { viewer: doc.getElementById("v")!, progression: "ltr" as const, offset: 0 };
+    };
+    const leafA = makeSource("leaf-a");
+    const leafB = makeSource("leaf-b");
+    const paged = makeSource("paged");
+    const leafAFrame = outerDoc.getElementById("leaf-a") as HTMLIFrameElement;
+    const leafBFrame = outerDoc.getElementById("leaf-b") as HTMLIFrameElement;
+    const pagedFrame = outerDoc.getElementById("paged") as HTMLIFrameElement;
+
+    // pair <-> paged: always picks non-leaf paged iframe in both directions.
+    expect(resolveFlipAnchorIframe(leafA, paged, 1)).toBe(pagedFrame);
+    expect(resolveFlipAnchorIframe(leafA, paged, -1)).toBe(pagedFrame);
+    expect(resolveFlipAnchorIframe(paged, leafA, 1)).toBe(pagedFrame);
+    expect(resolveFlipAnchorIframe(paged, leafA, -1)).toBe(pagedFrame);
+
+    // pair <-> pair: falls back to primary unshifted left-leaf iframe by direction.
+    expect(resolveFlipAnchorIframe(leafA, leafB, 1)).toBe(leafAFrame);
+    expect(resolveFlipAnchorIframe(leafA, leafB, -1)).toBe(leafBFrame);
+
+    // Single-sided & empty inputs.
+    expect(resolveFlipAnchorIframe(leafA, null, 1)).toBe(leafAFrame);
+    expect(resolveFlipAnchorIframe(null, paged, -1)).toBe(pagedFrame);
+    expect(resolveFlipAnchorIframe(null, undefined, 1)).toBeNull();
+  });
+
+  it.each([
+    ["fullscreen tablet (safeTop=0, safeBottom=0)", 'data-mobile-reader="true"'],
+    ["desktop PC", 'data-shell="desktop"'],
+  ] as const)(
+    "warmFlipPageSource({ spreadSeam: true }) warms on %s, matches hasCachedFlipSpread, and gates createChapterSeamFullBleedFlip({ cacheOnly: true })",
+    async (_label, appAttr) => {
+      vi.stubGlobal("createImageBitmap", vi.fn(async (src: { width: number; height: number }) => ({
+        width: src.width || 1200,
+        height: src.height || 800,
+        close: vi.fn(),
+      })));
+
+      const { document: outerDoc } = parseHTML(
+        `<html><body><div class="app" ${appAttr}><div class="reader-presentation-host"><div class="reader-layer" data-role="main"><iframe id="f-main"></iframe></div><div class="reader-layer" data-role="standby"><iframe id="f-next"></iframe></div></div></div></body></html>`,
+      );
+      const { document: docEarlier } = parseHTML('<html><body><epub-viewer id="v-e"><p>Earlier</p></epub-viewer></body></html>');
+      const { document: docLater } = parseHTML('<html><body><epub-viewer id="v-l"><p>Later</p></epub-viewer></body></html>');
+
+      const host = outerDoc.querySelector<HTMLElement>(".reader-presentation-host")!;
+      const mainLayer = outerDoc.querySelector<HTMLElement>('.reader-layer[data-role="main"]')!;
+      const iframeMain = outerDoc.getElementById("f-main") as HTMLIFrameElement;
+      const iframeNext = outerDoc.getElementById("f-next") as HTMLIFrameElement;
+      const vEarlier = docEarlier.getElementById("v-e")!;
+      const vLater = docLater.getElementById("v-l")!;
+
+      Object.defineProperty(outerDoc, "defaultView", {
+        value: { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1, getComputedStyle: () => ({ translate: "none", backgroundColor: "#fff" }) },
+      });
+      const styleStub = () => ({
+        transform: "none", backgroundColor: "#fdfbf7", display: "block", visibility: "visible",
+        opacity: "1", fontSize: "16px", fontFamily: "serif", color: "#111", writingMode: "horizontal-tb",
+      });
+      Object.defineProperty(docEarlier, "defaultView", { value: { innerWidth: 1200, frameElement: iframeMain, getComputedStyle: styleStub } });
+      Object.defineProperty(docLater, "defaultView", { value: { innerWidth: 1200, frameElement: iframeNext, getComputedStyle: styleStub } });
+      for (const f of [iframeMain, iframeNext]) {
+        (f as unknown as { getBoundingClientRect: unknown }).getBoundingClientRect = () => ({
+          left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800,
+        });
+      }
+
+      const fakeCtx = {
+        save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), scale: vi.fn(),
+        beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), fillRect: vi.fn(),
+        drawImage: vi.fn(), fillText: vi.fn(), measureText: () => ({ width: 20 }),
+        fillStyle: "", font: "", textAlign: "left", textBaseline: "alphabetic", globalAlpha: 1,
+      };
+      const origCreate = outerDoc.createElement.bind(outerDoc);
+      outerDoc.createElement = ((tag: string) => {
+        const el = origCreate(tag);
+        if (tag.toLowerCase() === "canvas") {
+          (el as unknown as { getContext: unknown }).getContext = () => fakeCtx;
+        }
+        return el;
+      }) as typeof outerDoc.createElement;
+
+      const earlier = { viewer: vEarlier, progression: "ltr" as const, offset: 0, sourceId: 1, paintRevision: 1, layoutKey: "k1" };
+      const later = { viewer: vLater, progression: "ltr" as const, offset: 0, sourceId: 2, paintRevision: 1, layoutKey: "k1" };
+
+      try {
+        // Without spreadSeam: intra-chapter warm respects needsSafeAreaBleed and skips zero-inset / desktop layouts.
+        expect(await warmFlipPageSource(iframeMain, earlier)).toBe(false);
+        expect(hasCachedFlipSpread(iframeMain, earlier, { spreadSeam: true })).toBe(false);
+
+        // Cold cacheOnly returns null BEFORE mounting DOM and WITHOUT calling rasterizePageToCanvas.
+        fakeCtx.fillRect.mockClear();
+        expect(createChapterSeamFullBleedFlip({
+          iframe: iframeMain,
+          mountAnchor: mainLayer,
+          earlier,
+          later,
+          progression: "ltr",
+          spread: true,
+          direction: 1,
+          cacheOnly: true,
+        })).toBeNull();
+        expect(host.querySelector(".reader-flip-bleed-layer")).toBeNull();
+        expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+
+        // Warm earlier face only -> still a cold miss for 2-face spread under cacheOnly: true.
+        expect(await warmFlipPageSource(iframeMain, earlier, { spreadSeam: true })).toBe(true);
+        expect(hasCachedFlipSpread(iframeMain, earlier, { spreadSeam: true })).toBe(true);
+        expect(hasCachedFlipSpread(iframeMain, later, { spreadSeam: true })).toBe(false);
+
+        fakeCtx.fillRect.mockClear();
+        expect(createChapterSeamFullBleedFlip({
+          iframe: iframeMain,
+          mountAnchor: mainLayer,
+          earlier,
+          later,
+          progression: "ltr",
+          spread: true,
+          direction: 1,
+          cacheOnly: true,
+        })).toBeNull();
+        expect(host.querySelector(".reader-flip-bleed-layer")).toBeNull();
+        expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+
+        // Warm later face -> both faces cached; cacheOnly succeeds cleanly with ZERO sync raster!
+        expect(await warmFlipPageSource(iframeMain, later, { spreadSeam: true })).toBe(true);
+        expect(hasCachedFlipSpread(iframeMain, later, { spreadSeam: true })).toBe(true);
+
+        fakeCtx.fillRect.mockClear();
+        fakeCtx.drawImage.mockClear();
+        const surface = createChapterSeamFullBleedFlip({
+          iframe: iframeMain,
+          mountAnchor: mainLayer,
+          earlier,
+          later,
+          progression: "ltr",
+          spread: true,
+          direction: 1,
+          cacheOnly: true,
+        });
+        expect(surface).not.toBeNull();
+        expect(surface!.spread).toBe(true);
+        expect(fakeCtx.fillRect).not.toHaveBeenCalled();
+        expect(fakeCtx.drawImage).toHaveBeenCalled();
+        surface!.remove();
+      } finally {
+        resetFlipSnapshotPool(outerDoc, { dispose: true });
+      }
+    },
+  );
+
+  it("FlipSnapshotPool 64 MiB budget holds 5 spreads (~50 MiB) without evicting the first spread", () => {
+    const { document } = parseHTML("<html><body></body></html>");
+    const pool = getFlipSnapshotPool(document);
+    // 1600 x 1600 x 4 bytes = 10,240,000 bytes (~9.77 MiB) <= DEFAULT_MAX_PIXELS (2.6M).
+    const bitmaps = Array.from({ length: 6 }, () => ({ width: 1600, height: 1600, close: vi.fn() } as unknown as ImageBitmap));
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect(pool.put(`spread:${i}`, bitmaps[i], "dom")).toBe(true);
+      }
+      for (let i = 0; i < 5; i++) {
+        expect(pool.has(`spread:${i}`, "dom")).toBe(true);
+        expect(bitmaps[i].close).not.toHaveBeenCalled();
+      }
+      // 6th 10 MiB spread fits under 64 MiB and MAX_FLIP_BITMAPS = 6; a 7th evicts oldest.
+      expect(pool.put("spread:5", bitmaps[5], "dom")).toBe(true);
+      expect(pool.has("spread:0", "dom")).toBe(true);
+      const seventh = { width: 1600, height: 1600, close: vi.fn() } as unknown as ImageBitmap;
+      expect(pool.put("spread:6", seventh, "dom")).toBe(true);
+      expect(pool.has("spread:0", "dom")).toBe(false);
+      expect(bitmaps[0].close).toHaveBeenCalledOnce();
+    } finally {
+      resetFlipSnapshotPool(document, { dispose: true });
+    }
+  });
 });

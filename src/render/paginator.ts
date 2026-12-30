@@ -968,8 +968,11 @@ export class ChapterPaginator {
     return getCurlSource(this as unknown as NativeSnapAndMotionHost, pageIndex);
   }
 
-  takeChapterSeamSheet(source?: CurlPageSource): ChapterSeamCurlSheet | null {
-    return takeChapterSeamSheet(this as unknown as NativeSnapAndMotionHost, source);
+  takeChapterSeamSheet(
+    source?: CurlPageSource,
+    options?: { readonly cacheOnly?: boolean },
+  ): ChapterSeamCurlSheet | null {
+    return takeChapterSeamSheet(this as unknown as NativeSnapAndMotionHost, source, options);
   }
 
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {

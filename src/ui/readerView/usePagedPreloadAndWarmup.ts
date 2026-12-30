@@ -4,6 +4,7 @@ import { nextLinearIndex, spineItemPath } from "../../core/book";
 import type { ChapterPaginator, ChapterState, ReaderNoteForPaginator, TurnMotionMode } from "../../render/paginator";
 import { warmFlipPageSource } from "../../render/bookFlipFullBleed";
 import { warmCurlPageSource } from "../../render/readerViewportSnapshot";
+import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { ResourceServer } from "../../render/resources";
 import type { ReaderSettings } from "../../render/settings";
 import type { ReaderPaintHandle } from "../../render/visual/readerVisualPaint";
@@ -75,6 +76,7 @@ export interface UsePagedPreloadAndWarmupOptions {
   readonly latestRenderSettingsRef: MutableRefObject<ReaderSettings>;
   readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
   readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly leafSlotRef?: MutableRefObject<SpreadLeafSlot | undefined>;
   readonly preloadAllowedRef: MutableRefObject<boolean>;
   readonly livePreviewRef: MutableRefObject<boolean>;
   readonly tabSuspendedRef: MutableRefObject<boolean>;
@@ -155,6 +157,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
 
   const canWarmCurlTextures = (): boolean =>
     typeof createImageBitmap === "function" &&
+    !opts.leafSlotRef?.current &&
     !backgroundHeld() &&
     !opts.presentationStandbyRef.current &&
     !opts.tabSuspendedRef.current &&

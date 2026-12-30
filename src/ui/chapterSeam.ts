@@ -805,6 +805,15 @@ export class ChapterSeam {
       (state.originPage + direction < 0 || state.originPage + direction > this.screenCount - 1);
   }
 
+  /** If currently settling toward `direction` (away from currentPage), expedite landing without interrupting. */
+  expediteIfSettlingToward(direction: 1 | -1): boolean {
+    if (this.finished) return false;
+    const state = this.session.state;
+    if (state.kind !== "settling" || Math.sign(state.targetPage - this.currentPage) !== direction) return false;
+    this.driver.expediteLanding();
+    return true;
+  }
+
   /** 独立翻页命令；"beyond" 表示越过了已备好的屏（宿主可预约到新章里再翻一次）。 */
   turn(inputId: number, direction: 1 | -1): SeamTurnResult {
     if (this.finished) return "beyond";

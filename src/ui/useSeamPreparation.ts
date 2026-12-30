@@ -14,6 +14,8 @@ export interface SeamPreparationOptions {
   pair: SingleLeafSpread | null;
   exitIndex: number;
   lookaheadIndex: number;
+  /** Additional linear indices to classify for bounded overlay pair windows. */
+  extraClassifyIndices?: readonly number[];
   /** Layout/anchor changes invalidate classification work, not the XHTML cache. */
   navigation: object;
   /** 前向连续段正在等分类的章；-1 表示没有。 */
@@ -37,8 +39,9 @@ export interface SeamPreparationOptions {
 export function useSeamPreparation(options: SeamPreparationOptions): (index: number) => boolean {
   const {
     book, spineIndex, spreadsShown, seamTurnPossible, imageSpreads, pair,
-    exitIndex, lookaheadIndex, navigation, frontRunWaiting, revision, onClassified,
+    exitIndex, lookaheadIndex, extraClassifyIndices, navigation, frontRunWaiting, revision, onClassified,
   } = options;
+  const extraClassifyKey = extraClassifyIndices?.length ? extraClassifyIndices.join(",") : "";
   const seamTargetEligible = useCallback(
     (index: number) => !spreadsShown || imageSpreads.peek(index) === null,
     [spreadsShown, imageSpreads, revision],
@@ -52,6 +55,9 @@ export function useSeamPreparation(options: SeamPreparationOptions): (index: num
     const wanted = [nextLinearIndex(book, last, 1), nextLinearIndex(book, first, -1), exitIndex, lookaheadIndex];
     // The front-run plan waits for one chapter's classification at a time.
     if (frontRunWaiting >= 0) wanted.push(frontRunWaiting);
+    if (extraClassifyKey) {
+      for (const token of extraClassifyKey.split(",")) wanted.push(Number(token));
+    }
     let notified = false;
     const notifyClassified = () => {
       if (notified || controller.signal.aborted) return;
@@ -72,7 +78,7 @@ export function useSeamPreparation(options: SeamPreparationOptions): (index: num
       }
     }
     return () => controller.abort();
-  }, [book, spineIndex, pair, exitIndex, lookaheadIndex, spreadsShown, seamTurnPossible,
+  }, [book, spineIndex, pair, exitIndex, lookaheadIndex, extraClassifyKey, spreadsShown, seamTurnPossible,
     imageSpreads, frontRunWaiting, revision, onClassified, navigation]);
   return seamTargetEligible;
 }

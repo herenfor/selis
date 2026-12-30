@@ -850,8 +850,9 @@ export function getCurlSource(
 export function takeChapterSeamSheet(
   host: Pick<NativeSnapAndMotionHost, "ensurePageMotion" | "pageMotion">,
   source?: CurlPageSource,
+  options?: { readonly cacheOnly?: boolean },
 ): ChapterSeamCurlSheet | null {
   const motion = host.ensurePageMotion();
   const driver = motion?.driver;
-  return driver instanceof CurlPageMotion ? driver.takeChapterSeamSheet(source) : null;
+  return driver instanceof CurlPageMotion ? driver.takeChapterSeamSheet(source, options) : null;
 }

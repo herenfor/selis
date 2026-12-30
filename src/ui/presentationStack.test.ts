@@ -36,6 +36,81 @@ describe("planPresentationLayers", () => {
     expect(plan.layers.map(layer => layer.key)).toEqual(["paged-run:4", "pair:0:1", "pair:2:3"]);
     expect(plan.lookaheadIndex).toBe(-1);
     expect(plan.exitIndex).toBe(4);
+    expect(plan.extraClassifyIndices).toBeUndefined();
+  });
+
+  it("overlayPairWindow keeps 4 front-matter pairs resident on ordinary spine 8 with warmDirection=+1 and collapses under budget", () => {
+    const novel = { spine: Array.from({ length: 12 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const pairs: SingleLeafSpread[] = [
+      { left: 0, right: 1 },
+      { left: 2, right: 3 },
+      { left: 4, right: 5 },
+      { left: 6, right: 7 },
+    ];
+    const classify = (i: number) => (i < 8 ? pairs[Math.floor(i / 2)] : null);
+
+    // Flip/curl standing on ordinary chapter 8 with initial warmDirection = +1 keeps all 4 pairs + Paged 8.
+    const overlayPlan = planPresentationLayers(novel, 8, null, classify, {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+    });
+    expect(overlayPlan.layers.filter((l) => l.kind === "paged").map((l) => `${l.key}@${l.spineIndex}:${l.role}`))
+      .toEqual(["paged@8:main"]);
+    expect(overlayPlan.layers.filter((l) => l.kind === "pair").map((l) => l.key))
+      .toEqual(["pair:6:7", "pair:4:5", "pair:2:3", "pair:0:1"]);
+
+    // Walking backward across 8 -> 6:7 -> 4:5 -> 2:3 -> 0:1 keeps all 4 pairs resident and preserves DOM order.
+    let prevOrder = overlayPlan.layers.map((l) => l.key);
+    let prevLayers = overlayPlan.layers;
+    for (const [spineIndex, current] of [[7, pairs[3]], [5, pairs[2]], [3, pairs[1]], [1, pairs[0]]] as const) {
+      const nextPlan = planPresentationLayers(novel, spineIndex, current, classify, {
+        key: "paged",
+        spineIndex: 8,
+        immediateOnly: true,
+        overlayPairWindow: true,
+        warmDirection: -1,
+        previous: prevLayers,
+      });
+      const pairKeys = nextPlan.layers.filter((l) => l.kind === "pair").map((l) => l.key);
+      expect(new Set(pairKeys)).toEqual(new Set(["pair:0:1", "pair:2:3", "pair:4:5", "pair:6:7"]));
+      expect(pairKeys).toHaveLength(4);
+      const ordered = orderPresentationLayers(nextPlan.layers, prevOrder);
+      let lastOld = -1;
+      for (const layer of ordered) {
+        const oldIdx = prevOrder.indexOf(layer.key);
+        if (oldIdx !== -1) {
+          expect(oldIdx).toBeGreaterThan(lastOld);
+          lastOld = oldIdx;
+        }
+      }
+      prevOrder = ordered.map((l) => l.key);
+      prevLayers = nextPlan.layers;
+    }
+
+    // Over media budget (overlayPairWindow = false) collapses back to immediate neighbor pair:6:7 only.
+    const budgeted = planPresentationLayers(novel, 8, null, classify, {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: false,
+      warmDirection: 0,
+      previous: overlayPlan.layers,
+    });
+    expect(budgeted.layers.map((l) => l.key)).toEqual(["paged", "pair:6:7"]);
+    expect(budgeted.extraClassifyIndices).toBeUndefined();
+
+    // Unclassified backward frontier emits extraClassifyIndices for proactive classification.
+    const partial = planPresentationLayers(novel, 8, null, (i) => (i === 6 || i === 7 ? pairs[3] : i >= 8 ? null : undefined), {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+    });
+    expect(partial.extraClassifyIndices).toEqual([5]);
   });
 
   it.each([true, false])("reuses solo and paired exits across promotion and drops them on reversal (cover=%s)", (immediateOnly) => {

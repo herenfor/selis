@@ -123,7 +123,10 @@ export interface ReaderHandle {
   /** 外层轨道停在本层的某一章：立即把它接为当前章（不重排、不移动）。 */
   landTrack?(spineIndex: number): boolean;
   /** Acquire a WebGL2 curl sheet for cross-layer chapter seams (outgoing forward or incoming backward source). */
-  takeCurlSheet?(source?: CurlPageSource): ChapterSeamCurlSheet | null;
+  takeCurlSheet?(
+    source?: CurlPageSource,
+    options?: { readonly cacheOnly?: boolean },
+  ): ChapterSeamCurlSheet | null;
   /** Expose the active paginator's viewer/progression/offset for backward cross-layer curl rasterization. */
   getCurlSource?(): CurlPageSource | null;
   /** 当前锚点元素的一行文本（书签列表展示用） */
@@ -347,7 +350,10 @@ export interface ReaderViewProps {
    */
   adoptedNavigation?: AdoptedNavigationCommand | null;
   /** A16 第二阶段：与相邻显示层（A13 并排组/常驻普通视图）之间的章边联动，由外层创建与收尾。 */
-  externalSeam?(direction: 1 | -1): ExternalSeam | null;
+  externalSeam?(
+    direction: 1 | -1,
+    options?: { readonly deferIfPreparing?: boolean },
+  ): ExternalSeam | "deferred" | null;
   /**
    * A13-2：这一章在双页里按普通正文显示（可参与章边拼接），还是独立显示（A13 并排组）；
    * undefined = 尚未分类。resolve 版本供后台测量前补分类（只读 XHTML）。

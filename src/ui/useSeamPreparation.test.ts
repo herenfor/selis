@@ -15,6 +15,7 @@ async function probe(
   options: {
     spreadsShown?: boolean;
     seamTurnPossible?: boolean;
+    extraClassifyIndices?: readonly number[];
     peek: (index: number) => unknown;
     resolve: (index: number) => Promise<unknown>;
   },
@@ -33,6 +34,7 @@ async function probe(
       exitIndex: -1,
       navigation,
       lookaheadIndex: -1,
+      extraClassifyIndices: options.extraClassifyIndices,
       frontRunWaiting: -1,
       revision,
       onClassified: () => setRevision((value) => value + 1),
@@ -74,6 +76,23 @@ describe("useSeamPreparation", () => {
     await probe(dom, { seamTurnPossible: false, peek: () => undefined, resolve });
     await dom.run(async () => { await Promise.resolve(); });
     expect(resolve).not.toHaveBeenCalled();
+    await dom.dispose();
+  });
+
+  it("classifies deduped extraClassifyIndices for overlay pair windows", async () => {
+    const dom = createReactDomHarness();
+    const resolved = new Set<number>();
+    const resolve = vi.fn(async (index: number) => {
+      resolved.add(index);
+      return null;
+    });
+    await probe(dom, {
+      extraClassifyIndices: [1, 2, 3, 2],
+      peek: (index) => (resolved.has(index) ? null : undefined),
+      resolve,
+    });
+    await dom.run(async () => { await Promise.resolve(); });
+    expect(resolve.mock.calls.map(([index]) => index)).toEqual([1, 2, 3]);
     await dom.dispose();
   });
 });

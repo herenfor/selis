@@ -2,7 +2,7 @@ import { parseHTML } from "linkedom";
 import { describe, expect, it, vi } from "vitest";
 import { CurlGL } from "./curlGL";
 import { pixelSize, type CurlState } from "./curlGeometry";
-import { rasterizePageToCanvas } from "./pageCanvasSnapshot";
+import { rasterizePageToCanvas, releaseDocumentScratchCanvases } from "./pageCanvasSnapshot";
 
 interface RectSpec {
   left: number;
@@ -52,24 +52,45 @@ interface RecordedFillText {
   translate: [number, number] | null;
 }
 
-function createMock2dContext(options?: { ascent?: number; charWidth?: number }) {
+function createMock2dContext(options?: { ascent?: number; charWidth?: number; omitTransform?: boolean }) {
   const ascent = options?.ascent ?? 16;
   const charWidth = options?.charWidth ?? 8;
   const fillRects: Array<{ x: number; y: number; w: number; h: number; fillStyle: string; globalAlpha: number }> = [];
+  const fillRectTransforms: Array<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fillStyle: string;
+    translate: [number, number] | null;
+    matrix: [number, number, number, number, number, number] | null;
+  }> = [];
   const fillTexts: RecordedFillText[] = [];
   const clipRects: Array<{ x: number; y: number; w: number; h: number }> = [];
   const drawImages: Array<{ source: unknown; args: number[]; filter: string }> = [];
   const transforms: Array<{ sx: number; sy: number }> = [];
+  const matrixTransforms: Array<{
+    matrix: [number, number, number, number, number, number];
+    translate: [number, number] | null;
+  }> = [];
 
   interface State {
     translate: [number, number] | null;
+    matrix: [number, number, number, number, number, number] | null;
     rotated: boolean;
     globalAlpha: number;
     fillStyle: string;
     filter: string;
   }
   const stack: State[] = [];
-  let current: State = { translate: null, rotated: false, globalAlpha: 1, fillStyle: "#000", filter: "none" };
+  let current: State = {
+    translate: null,
+    matrix: null,
+    rotated: false,
+    globalAlpha: 1,
+    fillStyle: "#000",
+    filter: "none",
+  };
   let lastPathRect: { x: number; y: number; w: number; h: number } | null = null;
 
   const ctx = {
@@ -101,6 +122,7 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number }) 
     save: vi.fn(() => {
       stack.push({
         translate: current.translate ? [...current.translate] : null,
+        matrix: current.matrix ? [...current.matrix] : null,
         rotated: current.rotated,
         globalAlpha: current.globalAlpha,
         fillStyle: current.fillStyle,
@@ -123,6 +145,18 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number }) 
     rotate: vi.fn(() => {
       current.rotated = true;
     }),
+    ...(options?.omitTransform
+      ? {}
+      : {
+          transform: vi.fn((a: number, b: number, c: number, d: number, e: number, f: number) => {
+            const m: [number, number, number, number, number, number] = [a, b, c, d, e, f];
+            current.matrix = m;
+            matrixTransforms.push({
+              matrix: m,
+              translate: current.translate ? [...current.translate] : null,
+            });
+          }),
+        }),
     beginPath: vi.fn(() => {
       lastPathRect = null;
     }),
@@ -141,6 +175,15 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number }) 
     setLineDash: vi.fn(),
     fillRect: vi.fn((x: number, y: number, w: number, h: number) => {
       fillRects.push({ x, y, w, h, fillStyle: current.fillStyle, globalAlpha: current.globalAlpha });
+      fillRectTransforms.push({
+        x,
+        y,
+        w,
+        h,
+        fillStyle: current.fillStyle,
+        translate: current.translate ? [...current.translate] : null,
+        matrix: current.matrix ? [...current.matrix] : null,
+      });
     }),
     fillText: vi.fn((text: string, x: number, y: number) => {
       fillTexts.push({
@@ -164,7 +207,7 @@ function createMock2dContext(options?: { ascent?: number; charWidth?: number }) 
     })),
   };
 
-  return { ctx, fillRects, fillTexts, clipRects, drawImages, transforms };
+  return { ctx, fillRects, fillRectTransforms, fillTexts, clipRects, drawImages, transforms, matrixTransforms };
 }
 
 type RangeRectResolver = (node: Node, start: number, end: number) => RectSpec[];
@@ -819,6 +862,266 @@ describe("rasterizePageToCanvas", () => {
     expect(outerAllocMock.fillTexts).toHaveLength(0);
     expect(outerAllocMock.drawImages).toHaveLength(1);
     expect(outerAllocMock.drawImages[0].source).toBe(innerCanvasCreated);
+  });
+
+  it("caps per-document scratch canvases at 2 (LRU eviction zeroes oldest) and prunes detached iframes", () => {
+    releaseDocumentScratchCanvases();
+    try {
+      const outer = parseHTML("<html><body><iframe></iframe></body></html>");
+      const iframe = outer.document.querySelector("iframe") as HTMLIFrameElement;
+      const outerTarget = makeMockCanvas(outer.document, createMock2dContext().ctx);
+
+      const makeChapterDoc = (label: string) => {
+        const doc = setupDocument(`<html><body><div id="viewer"><p>${label}</p></div></body></html>`, {
+          rangeRects: () => [{ left: 10, top: 20, width: 60, height: 18 }],
+        });
+        const viewer = doc.getElementById("viewer") as HTMLElement;
+        Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+        const created: HTMLCanvasElement[] = [];
+        const origCreate = doc.createElement.bind(doc);
+        doc.createElement = ((tag: string) => {
+          const el = origCreate(tag);
+          if (tag.toLowerCase() === "canvas") {
+            const c = el as HTMLCanvasElement;
+            const ctx = createMock2dContext().ctx;
+            Object.defineProperty(c, "getContext", {
+              configurable: true,
+              value: vi.fn((type: string) => (type === "2d" ? ctx : null)),
+            });
+            created.push(c);
+          }
+          return el;
+        }) as typeof doc.createElement;
+
+        return { doc, viewer, created };
+      };
+
+      const rasterize = (viewer: HTMLElement) =>
+        rasterizePageToCanvas(
+          {
+            viewer,
+            iframe,
+            progression: "ltr",
+            targetOffset: 0,
+            surfaceWidth: 400,
+            surfaceHeight: 600,
+            contentOffsetX: 0,
+            contentOffsetY: 0,
+            contentWidth: 400,
+            contentHeight: 600,
+            dpr: 1,
+            paperColor: "#fff",
+          },
+          outerTarget,
+        );
+
+      const ch1 = makeChapterDoc("ch1");
+      const ch2 = makeChapterDoc("ch2");
+      const ch3 = makeChapterDoc("ch3");
+      const ch4 = makeChapterDoc("ch4");
+
+      // Fill both LRU slots: [ch1, ch2].
+      rasterize(ch1.viewer);
+      rasterize(ch2.viewer);
+      expect(ch1.created).toHaveLength(1);
+      expect(ch2.created).toHaveLength(1);
+      expect(ch1.created[0]).toMatchObject({ width: 400, height: 600 });
+      expect(ch2.created[0]).toMatchObject({ width: 400, height: 600 });
+
+      // Re-rasterizing ch1 hits cache (no new canvas) and refreshes LRU order to [ch2, ch1].
+      rasterize(ch1.viewer);
+      expect(ch1.created).toHaveLength(1);
+
+      // Rasterizing ch3 evicts oldest (ch2) and immediately zeroes ch2's backing store.
+      rasterize(ch3.viewer);
+      expect(ch3.created).toHaveLength(1);
+      expect(ch2.created[0]).toMatchObject({ width: 0, height: 0 });
+      expect(ch1.created[0]).toMatchObject({ width: 400, height: 600 });
+      expect(ch3.created[0]).toMatchObject({ width: 400, height: 600 });
+
+      // Unloading ch1's iframe (defaultView -> null) causes ch1 to be pruned on next acquire
+      // WITHOUT evicting live ch3.
+      Object.defineProperty(ch1.doc, "defaultView", { configurable: true, value: null });
+      rasterize(ch4.viewer);
+      expect(ch1.created[0]).toMatchObject({ width: 0, height: 0 });
+      expect(ch3.created[0]).toMatchObject({ width: 400, height: 600 });
+      expect(ch4.created[0]).toMatchObject({ width: 400, height: 600 });
+
+      // Explicit release clears all remaining cached canvases.
+      releaseDocumentScratchCanvases();
+      expect(ch3.created[0]).toMatchObject({ width: 0, height: 0 });
+      expect(ch4.created[0]).toMatchObject({ width: 0, height: 0 });
+    } finally {
+      releaseDocumentScratchCanvases();
+    }
+  });
+
+  it("paints 2D rotated element boxes via ctx.translate + ctx.transform around center and skips matrix3d AABB", () => {
+    const doc = setupDocument(
+      '<html><body><div id="viewer"><div id="rot"></div><div id="m3d"></div><div id="tr"></div><div id="plain"></div></div></body></html>',
+      {
+        rangeRects: () => [],
+      },
+    );
+    const viewer = doc.getElementById("viewer") as HTMLElement;
+    const rot = doc.getElementById("rot") as HTMLElement;
+    const m3d = doc.getElementById("m3d") as HTMLElement;
+    const tr = doc.getElementById("tr") as HTMLElement;
+    const plain = doc.getElementById("plain") as HTMLElement;
+    Object.defineProperty(viewer, "scrollLeft", { value: 0, writable: false });
+
+    // Thin decorative bar (200x12) rotated -8deg produces an inflated 200x40 AABB.
+    Object.defineProperty(rot, "offsetWidth", { configurable: true, value: 200 });
+    Object.defineProperty(rot, "offsetHeight", { configurable: true, value: 12 });
+    rot.getBoundingClientRect = () => makeDomRect({ left: 40, top: 80, width: 200, height: 40 });
+    rot.getClientRects = () => [rot.getBoundingClientRect()] as unknown as DOMRectList;
+
+    m3d.getBoundingClientRect = () => makeDomRect({ left: 10, top: 140, width: 180, height: 60 });
+    m3d.getClientRects = () => [m3d.getBoundingClientRect()] as unknown as DOMRectList;
+
+    tr.getBoundingClientRect = () => makeDomRect({ left: 22, top: 220, width: 90, height: 14 });
+    tr.getClientRects = () => [tr.getBoundingClientRect()] as unknown as DOMRectList;
+
+    plain.getBoundingClientRect = () => makeDomRect({ left: 30, top: 260, width: 100, height: 16 });
+    plain.getClientRects = () => [plain.getBoundingClientRect()] as unknown as DOMRectList;
+
+    const styles = new Map<Element, StyleOverrides>([
+      [
+        rot,
+        {
+          backgroundColor: "#333333",
+          borderTopStyle: "solid",
+          borderTopWidth: "2px",
+          borderTopColor: "#111111",
+          transform: "matrix(0.990268, -0.139173, 0.139173, 0.990268, 0, 0)",
+        },
+      ],
+      [
+        m3d,
+        {
+          backgroundColor: "#ff0000",
+          transform: "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)",
+        },
+      ],
+      [
+        tr,
+        {
+          backgroundColor: "#00aa00",
+          transform: "matrix(1, 0, 0, 1, 12, 24)",
+        },
+      ],
+      [
+        plain,
+        {
+          backgroundColor: "#0000ff",
+          transform: "none",
+        },
+      ],
+    ]);
+
+    const origGetComputedStyle = doc.defaultView!.getComputedStyle;
+    Object.defineProperty(doc, "defaultView", {
+      configurable: true,
+      value: {
+        getComputedStyle: (el: Element) => ({
+          ...origGetComputedStyle(el),
+          ...(styles.get(el) ?? {}),
+        }),
+      },
+    });
+
+    const mock = createMock2dContext();
+    rasterizePageToCanvas(
+      {
+        viewer,
+        progression: "ltr",
+        targetOffset: 0,
+        surfaceWidth: 400,
+        surfaceHeight: 600,
+        contentOffsetX: 10,
+        contentOffsetY: 20,
+        contentWidth: 380,
+        contentHeight: 560,
+        dpr: 1,
+        paperColor: "#ffffff",
+      },
+      makeMockCanvas(doc, mock.ctx),
+    );
+
+    // Rotated element uses translate(cx, cy) + transform(a, b, c, d, 0, 0) and draws centered (-ow/2, -oh/2, ow, oh).
+    expect(mock.matrixTransforms).toEqual([
+      {
+        translate: [150, 120],
+        matrix: [0.990268, -0.139173, 0.139173, 0.990268, 0, 0],
+      },
+    ]);
+    const rotBg = mock.fillRectTransforms.find((r) => r.fillStyle === "#333333");
+    expect(rotBg).toEqual({
+      x: -100,
+      y: -6,
+      w: 200,
+      h: 12,
+      fillStyle: "#333333",
+      translate: [150, 120],
+      matrix: [0.990268, -0.139173, 0.139173, 0.990268, 0, 0],
+    });
+    const rotBorder = mock.fillRectTransforms.find((r) => r.fillStyle === "#111111");
+    expect(rotBorder).toEqual({
+      x: -100,
+      y: -6,
+      w: 200,
+      h: 2,
+      fillStyle: "#111111",
+      translate: [150, 120],
+      matrix: [0.990268, -0.139173, 0.139173, 0.990268, 0, 0],
+    });
+
+    // matrix3d(...) skips painting the distorted AABB completely.
+    expect(mock.fillRectTransforms.find((r) => r.fillStyle === "#ff0000")).toBeUndefined();
+
+    // Pure translation and untransformed elements paint directly with clean restored state.
+    expect(mock.fillRectTransforms.find((r) => r.fillStyle === "#00aa00")).toEqual({
+      x: 32,
+      y: 240,
+      w: 90,
+      h: 14,
+      fillStyle: "#00aa00",
+      translate: null,
+      matrix: null,
+    });
+    expect(mock.fillRectTransforms.find((r) => r.fillStyle === "#0000ff")).toEqual({
+      x: 40,
+      y: 280,
+      w: 100,
+      h: 16,
+      fillStyle: "#0000ff",
+      translate: null,
+      matrix: null,
+    });
+
+    // Headless fallback when ctx.transform is undefined: must not throw and must skip inflated AABB.
+    const noTransformMock = createMock2dContext({ omitTransform: true });
+    expect(() =>
+      rasterizePageToCanvas(
+        {
+          viewer,
+          progression: "ltr",
+          targetOffset: 0,
+          surfaceWidth: 400,
+          surfaceHeight: 600,
+          contentOffsetX: 10,
+          contentOffsetY: 20,
+          contentWidth: 380,
+          contentHeight: 560,
+          dpr: 1,
+          paperColor: "#ffffff",
+        },
+        makeMockCanvas(doc, noTransformMock.ctx),
+      ),
+    ).not.toThrow();
+    expect(noTransformMock.fillRects.find((r) => r.fillStyle === "#333333")).toBeUndefined();
+    expect(noTransformMock.fillRects.find((r) => r.fillStyle === "#0000ff")).toBeDefined();
   });
 });
 
