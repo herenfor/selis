@@ -207,14 +207,14 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
     }
     // Initial book-open only: pre-compile WebGL2 (curl) + warm the restored page (and immediate
     // neighbor for spread/backward) while the opening veil is still up so the very first gesture
-    // never cold-stalls on Frame 1 in either Curl or mobile Full-Bleed Hardcover Flip mode.
+    // never cold-stalls on Frame 1 in Curl, mobile Full-Bleed Hardcover Flip, or Full-Bleed Cover mode.
     const motionMode = ctx.turnMotionRef.current;
     if (
       !ctx.initialCurlWarmDoneRef.current &&
       !ctx.leafSlotRef.current &&
       !options?.seamless &&
       !state.empty &&
-      (motionMode === "curl" || motionMode === "flip") &&
+      (motionMode === "curl" || motionMode === "flip" || motionMode === "cover") &&
       !ctx.hasPhotoBackgroundRef.current &&
       !ctx.presentationStandbyRef.current &&
       !ctx.tabSuspendedRef.current &&
@@ -254,6 +254,7 @@ export function createPagedPaginatorFactory(ctx: PagedPaginatorFactoryContext) {
               await warmFlipPageSource(slot.iframe, source, {
                 ...warmOptions,
                 spreadSeam: state.effectiveColumns === 2,
+                alwaysFullBleed: motionMode === "cover",
               });
             }
           }

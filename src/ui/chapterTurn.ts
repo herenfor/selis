@@ -1,6 +1,7 @@
 import type { Book } from "../core/types";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
 import { createChapterSeamFullBleedFlip, type ChapterSeamFlipSurface } from "../render/bookFlipFullBleed";
+import { createChapterSeamFullBleedCover, type ChapterSeamCoverSurface } from "../render/coverFullBleed";
 import type { ChapterSeamCurlSheet } from "../render/curlPageMotion";
 import type { CurlPageSource } from "../render/readerViewportSnapshot";
 import type { OverlayMotion } from "../render/settings";
@@ -133,7 +134,7 @@ export class ChapterTurn {
     // incoming chapter is display-ready, including cold swipe commits, instead of
     // degrading to slide/fade exit into a blank screen.
     if (entry.overlay) {
-      if (entry.overlay === "flip" || (entry.overlay === "curl" && entry.direction === -1)) {
+      if (entry.overlay === "flip" || entry.overlay === "cover" || (entry.overlay === "curl" && entry.direction === -1)) {
         this.entry.outgoingSource = this.host.getActiveCurlSource?.();
       }
       if (swipe) resetSwipeStyles(main);
@@ -245,6 +246,7 @@ export class ChapterTurn {
     }
     const progression = this.host.progression ?? (this.host.axis === -1 ? "rtl" : "ltr");
     let flipSurface: ChapterSeamFlipSurface | null = null;
+    let coverSurface: ChapterSeamCoverSurface | null = null;
     if (overlay === "flip") {
       const incomingSource = this.host.getActiveCurlSource?.() ?? null;
       const earlierSource = direction === 1 ? (pending.outgoingSource ?? null) : incomingSource;
@@ -262,6 +264,14 @@ export class ChapterTurn {
           hasPhotoBackground: this.host.hasPhotoBackground ?? false,
         });
       }
+    } else if (overlay === "cover" && pending.outgoingSource) {
+      coverSurface = createChapterSeamFullBleedCover({
+        iframe: incoming,
+        outgoing: pending.outgoingSource,
+        progression,
+        direction,
+        hasPhotoBackground: this.host.hasPhotoBackground ?? false,
+      });
     }
     let seam: ChapterSeam | null = null;
     try {
@@ -276,6 +286,7 @@ export class ChapterTurn {
         surfaceBackground: this.host.surfaceBackground ?? null,
         curlSheet: resolvedCurlSheet,
         flipSurface,
+        coverSurface,
         laterSource: resolvedCurlSheet?.setLaterSource
           ? (direction === 1 ? this.host.getActiveCurlSource?.() : pending.outgoingSource) : null,
         onSettled: () => {
@@ -288,10 +299,11 @@ export class ChapterTurn {
     } catch {
       resolvedCurlSheet?.release();
       flipSurface?.remove();
+      coverSurface?.remove();
       this.syncRetainedOutgoing();
       return;
     }
-    if (!seam.usesWebGLCurl && !seam.usesFullBleedFlip) {
+    if (!seam.usesWebGLCurl && !seam.usesFullBleedFlip && !seam.usesFullBleedCover) {
       outgoing.style.setProperty("visibility", "visible", "important");
     }
     outgoing.style.setProperty("pointer-events", "none");

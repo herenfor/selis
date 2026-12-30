@@ -348,7 +348,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     }
     if (opts.liveSeam() && !opts.seamRef.current?.drag) opts.abortSeam();
     const mode = opts.resolvedTurnAnimation();
-    if (mode === "flip" || mode === "curl") {
+    if (isOverlayMotion(mode)) {
       opts.coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       resetSwipeStyles(main);

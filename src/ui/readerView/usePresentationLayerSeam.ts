@@ -20,6 +20,10 @@ import {
   resolveFlipAnchorIframe,
   type ChapterSeamFlipSurface,
 } from "../../render/bookFlipFullBleed";
+import {
+  createChapterSeamFullBleedCover,
+  type ChapterSeamCoverSurface,
+} from "../../render/coverFullBleed";
 import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { hasCachedCurlSpread, type CurlPageSource } from "../../render/readerViewportSnapshot";
 import {
@@ -779,6 +783,7 @@ export function usePresentationLayerSeam<TEpoch extends {
     const mainHandle = layerHandles.current.get(current.mainKey)?.current;
     let curlSheet: ChapterSeamCurlSheet | null = null;
     let flipSurface: ChapterSeamFlipSurface | null = null;
+    let coverSurface: ChapterSeamCoverSurface | null = null;
     if (motion === "curl") {
       const takeOpts = cacheOnly ? { cacheOnly: true } : undefined;
       // Pass the exact CurlPageSource inspected by `evaluateSeamReadiness` in both directions
@@ -817,6 +822,19 @@ export function usePresentationLayerSeam<TEpoch extends {
           return null;
         }
       }
+    } else if (motion === "cover") {
+      const outgoingSource = mainHandle?.getCurlSource?.() ?? null;
+      const anchorIframe = resolveFlipAnchorIframe(outgoingSource, target?.getCurlSource?.() ?? null, direction);
+      if (outgoingSource && anchorIframe) {
+        coverSurface = createChapterSeamFullBleedCover({
+          iframe: anchorIframe,
+          outgoing: outgoingSource,
+          progression: progressionRef.current,
+          direction,
+          hasPhotoBackground: Boolean(latestProps.current.hasPhotoBackground),
+          cacheOnly,
+        });
+      }
     }
     idleGate.beginHold("layer-seam");
     let seam: ChapterSeam | null = null;
@@ -833,6 +851,7 @@ export function usePresentationLayerSeam<TEpoch extends {
         handoff: true,
         curlSheet,
         flipSurface,
+        coverSurface,
         laterSource: curlSheet?.setLaterSource ? (direction === 1 ? target : mainHandle)?.getCurlSource?.() : null,
         onSettled: (landed) => {
           const entry = layerSeam.current;
@@ -896,6 +915,7 @@ export function usePresentationLayerSeam<TEpoch extends {
     } catch {
       curlSheet?.release();
       flipSurface?.remove();
+      coverSurface?.remove();
       idleGate.endHold("layer-seam", { cooldown: false });
       presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: origin, target: targetIndex, direction, reason: "construction" });

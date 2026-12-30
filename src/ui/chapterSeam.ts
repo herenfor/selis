@@ -47,6 +47,7 @@ import {
   spineLight,
 } from "../render/bookFlipSurface";
 import type { ChapterSeamFlipSurface } from "../render/bookFlipFullBleed";
+import type { ChapterSeamCoverSurface } from "../render/coverFullBleed";
 import {
   COVER_SHADOW_GRADIENT_NEXT,
   COVER_SHADOW_GRADIENT_PREV,
@@ -114,6 +115,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private coverShadowEl: HTMLElement | null = null;
   private curlSheet: ChapterSeamCurlSheet | null = null;
   private flipSurface: ChapterSeamFlipSurface | null = null;
+  private coverSurface: ChapterSeamCoverSurface | null = null;
   private dragged = false;
   private pointer?: { anchor: number; current: number };
 
@@ -149,6 +151,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
     return this.flipSurface !== null;
   }
 
+  get usesFullBleedCover(): boolean {
+    return this.coverSurface !== null;
+  }
+
   constructor(
     private readonly screens: readonly SeamElement[],
     private readonly width: number,
@@ -160,6 +166,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
     private readonly cachedSurfaceBackground: string | null = null,
     curlSheet: ChapterSeamCurlSheet | null = null,
     flipSurface: ChapterSeamFlipSurface | null = null,
+    coverSurface: ChapterSeamCoverSurface | null = null,
   ) {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
@@ -167,6 +174,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
     this.held = initialPosition;
     if (motion === "curl" && this.cover && curlSheet) {
       flipSurface?.remove();
+      coverSurface?.remove();
       this.curlSheet = curlSheet;
       this.flip = false;
       this.leaf = origin;
@@ -178,6 +186,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
       curlSheet.release();
     }
     if (motion === "flip" && this.cover && flipSurface) {
+      coverSurface?.remove();
       this.flipSurface = flipSurface;
       this.flip = true;
       this.leaf = 0;
@@ -186,6 +195,16 @@ export class ChapterSeamDriver implements PageMotionDriver {
       this.flipSurface = null;
     } else if (flipSurface) {
       flipSurface.remove();
+    }
+    if (motion === "cover" && this.cover && coverSurface) {
+      this.coverSurface = coverSurface;
+      this.flip = false;
+      this.leaf = origin;
+      this.physicalNext = (this.leaf === 0 ? 1 : -1) * this.sign === 1;
+      if (this.prepareFullBleedCover(initialPosition)) return;
+      this.coverSurface = null;
+    } else if (coverSurface) {
+      coverSurface.remove();
     }
     // Different chapter documents do not share a warmed viewport texture unless provided.
     this.flip = (motion === "flip" || motion === "curl") && this.cover;
@@ -286,7 +305,7 @@ export class ChapterSeamDriver implements PageMotionDriver {
     }
     const save = (node: HTMLElement, prop: string) => {
       const prev = node.style.getPropertyValue(prop);
-      const prio = node.style.getPropertyPriority(prop);
+      const prio = typeof node.style.getPropertyPriority === "function" ? node.style.getPropertyPriority(prop) : "";
       this.flipRestore.push(() => {
         if (prev) node.style.setProperty(prop, prev, prio);
         else node.style.removeProperty(prop);
@@ -307,6 +326,35 @@ export class ChapterSeamDriver implements PageMotionDriver {
     return true;
   }
 
+  private prepareFullBleedCover(initialPosition: number): boolean {
+    const surface = this.coverSurface;
+    if (!surface) return false;
+    const outgoing = this.screens[this.origin];
+    const incoming = this.screens[1 - this.origin];
+    if (!outgoing || !incoming) {
+      surface.remove();
+      return false;
+    }
+    const save = (node: HTMLElement, prop: string) => {
+      const prev = node.style.getPropertyValue(prop);
+      const prio = typeof node.style.getPropertyPriority === "function" ? node.style.getPropertyPriority(prop) : "";
+      this.flipRestore.push(() => {
+        if (prev) node.style.setProperty(prop, prev, prio);
+        else node.style.removeProperty(prop);
+      });
+    };
+    save(outgoing, "visibility");
+    save(outgoing, "opacity");
+    save(incoming, "visibility");
+    save(incoming, "z-index");
+    incoming.style.setProperty("visibility", "visible", "important");
+    incoming.style.setProperty("z-index", "1");
+    outgoing.style.setProperty("visibility", "hidden", "important");
+    outgoing.style.setProperty("opacity", "0", "important");
+    surface.paint(this.sign * (this.origin * this.width - initialPosition));
+    return true;
+  }
+
   read(): MotionSample {
     if (this.curlSheet) return { position: this.held };
     if (this.flipSurface?.spread) {
@@ -320,6 +368,11 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (this.flipSurface) {
       const p = this.flipSurface.read(unit(this.held / Math.max(1, this.width)));
       return { position: p * this.width };
+    }
+    if (this.coverSurface) {
+      const x = this.coverSurface.read();
+      if (x === null) return { position: this.held };
+      return { position: this.origin * this.width - x * this.sign };
     }
     const anchor = this.screens[this.leaf];
     if (this.flip) {
@@ -489,6 +542,29 @@ export class ChapterSeamDriver implements PageMotionDriver {
         this.onFault(error);
         return;
       }
+    } else if (this.coverSurface) {
+      const surface = this.coverSurface;
+      const sheetFrames: Keyframe[] = samples.map((sample) => {
+        const frame: Keyframe = {
+          transform: `translate3d(${this.sign * (this.origin * this.width - sample.position)}px, 0, 0)`,
+        };
+        if (sample.offset !== undefined) frame.offset = sample.offset;
+        if (sample.easing !== undefined) frame.easing = sample.easing;
+        return frame;
+      });
+      try {
+        const animation = surface.sheet.animate(sheetFrames, timing);
+        animations.push(animation);
+        const timelineNow = animation.timeline?.currentTime;
+        if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+          animation.startTime = timelineNow;
+        }
+      } catch (error) {
+        for (const animation of animations) animation.cancel();
+        for (const animation of animations) void animation.finished.catch(() => {});
+        this.onFault(error);
+        return;
+      }
     } else {
       const animatedIndices = this.cover ? [this.leaf] : this.screens.map((_, index) => index);
       const frames: Keyframe[][] = animatedIndices.map(() => []);
@@ -590,6 +666,14 @@ export class ChapterSeamDriver implements PageMotionDriver {
       this.flipRestore.length = 0;
       return;
     }
+    if (this.coverSurface) {
+      const surface = this.coverSurface;
+      this.coverSurface = null;
+      surface.remove();
+      for (const restore of this.flipRestore) restore();
+      this.flipRestore.length = 0;
+      return;
+    }
     if (this.coverShadowEl) {
       this.coverShadowEl.remove();
       this.coverShadowEl = null;
@@ -628,6 +712,10 @@ export class ChapterSeamDriver implements PageMotionDriver {
   private apply(position: number): void {
     if (this.flipSurface) {
       this.flipSurface.paint(unit(position / Math.max(1, this.width)));
+      return;
+    }
+    if (this.coverSurface) {
+      this.coverSurface.paint(this.sign * (this.origin * this.width - position));
       return;
     }
     this.screens.forEach((screen, index) => screen.style.setProperty("transform", this.transform(index, position)));
@@ -716,6 +804,8 @@ export interface ChapterSeamOptions {
   laterSource?: CurlPageSource | null;
   /** Full-bleed mobile/tablet hardcover flip surface mounted on `.app` (`z-index: 30`). */
   flipSurface?: ChapterSeamFlipSurface | null;
+  /** Full-bleed mobile/tablet cover sheet mounted on `.app` (`z-index: 30`). */
+  coverSurface?: ChapterSeamCoverSurface | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
   onFault(error: unknown, targetScreen: number | null): void;
@@ -757,7 +847,8 @@ export class ChapterSeam {
       curlSheet = null;
     }
     this.driver = new ChapterSeamDriver(screens, width, options.progression, start, (error) => this.fault(error),
-      motion, this.currentPage, options.surfaceBackground ?? null, curlSheet, options.flipSurface ?? null);
+      motion, this.currentPage, options.surfaceBackground ?? null, curlSheet, options.flipSurface ?? null,
+      options.coverSurface ?? null);
     this.session = new PageMotionSession(
       this.driver,
       screens.map((_, index) => index * width),
@@ -798,6 +889,10 @@ export class ChapterSeam {
 
   get usesFullBleedFlip(): boolean {
     return this.driver.usesFullBleedFlip;
+  }
+
+  get usesFullBleedCover(): boolean {
+    return this.driver.usesFullBleedCover;
   }
 
   setPointerHint(anchor: number, current: number): void {

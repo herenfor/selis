@@ -163,7 +163,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     !backgroundHeld() &&
     !opts.presentationStandbyRef.current &&
     !opts.tabSuspendedRef.current &&
-    (opts.turnMotionRef.current === "curl" || opts.turnMotionRef.current === "flip") &&
+    (opts.turnMotionRef.current === "curl" || opts.turnMotionRef.current === "flip" || opts.turnMotionRef.current === "cover") &&
     !opts.hasPhotoBackgroundRef.current &&
     !server.mediaCacheBudgetExceeded;
 
@@ -209,7 +209,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
 
     // Proactively warm in active reading direction (2-page lookahead + immediate opposite page +
     // chapter-boundary spare) so rapid consecutive swipes always hit the GPU/ImageBitmap LRU.
-    if (isSpread || motionMode === "curl") pushActivePage(curPage);
+    if (isSpread || motionMode === "curl" || motionMode === "cover") pushActivePage(curPage);
     pushActivePage(curPage + dir);
     pushActivePage(curPage + 2 * dir);
     pushActivePage(curPage - dir);
@@ -248,10 +248,11 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
             hasPhotoBackground: opts.hasPhotoBackgroundRef.current,
             getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,
           };
-          if (opts.turnMotionRef.current === "flip") {
+          if (opts.turnMotionRef.current === "flip" || opts.turnMotionRef.current === "cover") {
             await warmFlipPageSource(slot.iframe, source, {
               ...warmOptions,
               spreadSeam: isSpread,
+              alwaysFullBleed: opts.turnMotionRef.current === "cover",
             });
           } else {
             await warmCurlPageSource(slot.iframe, source, warmOptions);

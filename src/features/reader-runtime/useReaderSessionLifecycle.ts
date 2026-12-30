@@ -270,7 +270,7 @@ export function useReaderSessionLifecycle({
   // loading veil, reset session snapshots on book switch, and fully release on return to Shelf.
   const activeTurnMotion = normalizeTurnAnimation(settings.turnAnimation);
   const curlPoolActive = view === "reader" && settings.readingMode !== "scroll" && activeTurnMotion === "curl";
-  const flipPoolActive = view === "reader" && settings.readingMode !== "scroll" && activeTurnMotion === "flip";
+  const flipPoolActive = view === "reader" && settings.readingMode !== "scroll" && (activeTurnMotion === "flip" || activeTurnMotion === "cover");
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (!curlPoolActive) {

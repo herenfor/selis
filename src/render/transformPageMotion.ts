@@ -60,6 +60,8 @@ export interface PageMotionSurfaceDriver extends PageMotionDriver {
   expediteLanding(): void;
   setPointerHint?(anchorYNorm: number, currentYNorm: number): void;
   setMotionContact?(active: boolean): void;
+  setSnapshotBlocked?(blocked: boolean): void;
+  setHasPhotoBackground?(active: boolean): void;
   invalidateSnapshot?(): void;
   setCompanions(companions: readonly MotionCompanion[]): void;
 }

@@ -12,6 +12,8 @@
  *    以及连续快速翻页时原地复用克隆层（零重复克隆）。
  */
 import { holdInteractionBusy } from "../platform/cloudSyncActivity";
+import { FlipViewportCapture } from "./bookFlipFullBleed";
+import { createFullBleedCoverSurface, type FullBleedCoverSurface } from "./coverFullBleed";
 import type { InterruptResult, MotionSample, SettlePlan } from "./pageMotion";
 import { buildSettleMotionKeyframes } from "./pageMotion";
 import { readSnapPosition } from "./nativeSnapPosition";
@@ -31,7 +33,15 @@ import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMo
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
 const COVER_SHADOW_ATTR = "data-reader-cover-shadow";
 
-export type CoverPageMotionOptions = PageOverlayOptions;
+export interface CoverPageMotionOptions extends PageOverlayOptions {
+  readonly columnsPerScreen?: number;
+  readonly iframe?: HTMLIFrameElement;
+  readonly layoutKey?: () => string;
+  readonly sourceId?: () => number;
+  readonly paintRevision?: () => number;
+  readonly snapshotBlocked?: boolean;
+  readonly hasPhotoBackground?: boolean;
+}
 
 interface ActiveCoverTurn {
   origin: number;
@@ -39,14 +49,17 @@ interface ActiveCoverTurn {
   direction: 1 | -1;
   physicalNext: boolean;
   held: number;
-  readonly layer: HTMLElement;
-  readonly clipBox: HTMLElement;
-  readonly clone: HTMLElement;
-  readonly shadow: HTMLElement;
+  readonly motionNode: HTMLElement;
+  readonly fullBleedSurface: FullBleedCoverSurface | null;
+  readonly legacyLayer: HTMLElement | null;
+  readonly clone: HTMLElement | null;
+  readonly shadow: HTMLElement | null;
   animation: Animation | null;
 }
 
 export class CoverPageMotion implements PageMotionSurfaceDriver {
+  private readonly capture?: FlipViewportCapture;
+  private hasPhotoBackground: boolean;
   private turn: ActiveCoverTurn | null = null;
   private releaseBusy: (() => void) | null = null;
   private generation = 0;
@@ -71,6 +84,23 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
   constructor(private readonly options: CoverPageMotionOptions) {
     this.doc = options.viewer.ownerDocument;
     this.sign = pageAxisSign(options.progression);
+    this.hasPhotoBackground = Boolean(options.hasPhotoBackground);
+    if (options.iframe) {
+      this.capture = new FlipViewportCapture({
+        iframe: options.iframe,
+        viewer: options.viewer,
+        offsets: options.offsets,
+        progression: options.progression,
+        read: options.read,
+        layoutKey: options.layoutKey,
+        sourceId: options.sourceId,
+        paintRevision: options.paintRevision,
+        snapshotBlocked: options.snapshotBlocked,
+        hasPhotoBackground: this.hasPhotoBackground,
+        spread: (options.columnsPerScreen ?? 1) >= 2,
+        alwaysFullBleed: true,
+      });
+    }
   }
 
   get active(): boolean {
@@ -81,11 +111,20 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     return null;
   }
 
+  invalidateSnapshot(): void { this.capture?.invalidate(); }
+  setSnapshotBlocked(blocked: boolean): void { this.capture?.setBlocked(blocked); }
+  setHasPhotoBackground(active: boolean): void {
+    this.hasPhotoBackground = Boolean(active);
+    this.capture?.setHasPhotoBackground(this.hasPhotoBackground);
+  }
+  setMotionContact(active: boolean): void { this.capture?.setContact(active); }
+
   read(): MotionSample {
     const turn = this.turn;
     if (!turn) return { position: this.options.read() };
     if (!turn.animation) return { position: turn.held };
-    const value = this.doc.defaultView?.getComputedStyle?.(turn.layer).transform ?? "none";
+    const view = turn.motionNode.ownerDocument.defaultView ?? this.doc.defaultView;
+    const value = view?.getComputedStyle?.(turn.motionNode).transform ?? "none";
     const x = value === "none" ? 0 : new DOMMatrixReadOnly(value).m41;
     // transformFor(position) = translate3d(sign * (origin - position) px, 0, 0)
     // => position = origin - x * sign
@@ -268,7 +307,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
 
     let animation: Animation;
     try {
-      animation = turn.layer.animate(frames, timing);
+      animation = turn.motionNode.animate(frames, timing);
       const timelineNow = animation.timeline?.currentTime;
       if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
         animation.startTime = timelineNow;
@@ -331,6 +370,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     if (this.disposed) return;
     this.disposed = true;
     ++this.generation;
+    this.capture?.dispose();
     const turn = this.turn;
     this.turn = null;
     if (turn) {
@@ -346,15 +386,48 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const targetPage = currentPage + direction;
     if (targetPage < 0 || targetPage >= this.options.offsets.length) return null;
 
+    const origin = this.options.offsets[currentPage];
+    const target = this.options.offsets[targetPage];
+    const physicalNext = direction * this.sign === 1;
+    this.capture?.pause();
+
+    // Mobile/tablet full-bleed path: reuse warm FlipSnapshotPool ImageBitmaps on `.app` (`0..100vh`),
+    // eliminating synchronous full-chapter DOM clone stalls, first-frame next-page flashes, and
+    // top status-bar safe-area clipping.
+    const fullBleed = createFullBleedCoverSurface({
+      ...this.options,
+      hasPhotoBackground: this.hasPhotoBackground,
+    });
+    if (fullBleed) {
+      try {
+        fullBleed.align(origin, target, physicalNext);
+        const turn: ActiveCoverTurn = {
+          origin,
+          target,
+          direction,
+          physicalNext,
+          held: origin,
+          motionNode: fullBleed.sheet,
+          fullBleedSurface: fullBleed,
+          legacyLayer: null,
+          clone: null,
+          shadow: null,
+          animation: null,
+        };
+        this.applyTransform(turn, origin);
+        this.turn = turn;
+        return turn;
+      } catch {
+        fullBleed.remove();
+      }
+    }
+
     const host = this.doc.body ?? this.doc.documentElement;
     if (!host || typeof this.doc.createElement !== "function") {
       this.options.onFault(new Error("cover layer host unavailable"));
       return null;
     }
 
-    const origin = this.options.offsets[currentPage];
-    const target = this.options.offsets[targetPage];
-    const physicalNext = direction * this.sign === 1;
     const pageBg = paperBackground(this.doc);
 
     // 使用自定义标签（非 div）避免作者 CSS 中的 `div p` / `div img` 意外命中覆盖层副本，
@@ -369,6 +442,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     layer.style.setProperty("pointer-events", "none");
     layer.style.setProperty("overflow", "visible");
     layer.style.setProperty("will-change", "transform");
+    layer.style.setProperty("transform", "translate3d(0px, 0, 0)");
     layer.style.setProperty("background-color", pageBg);
 
     const clipBox = this.doc.createElement("epub-cover-clip");
@@ -400,8 +474,9 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       direction,
       physicalNext,
       held: origin,
-      layer,
-      clipBox,
+      motionNode: layer,
+      fullBleedSurface: null,
+      legacyLayer: layer,
       clone,
       shadow,
       animation: null,
@@ -418,6 +493,21 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const origin = this.options.offsets[currentPage];
     const target = this.options.offsets[targetPage];
     const physicalNext = direction * this.sign === 1;
+    if (turn.fullBleedSurface) {
+      try {
+        turn.fullBleedSurface.align(origin, target, physicalNext);
+      } catch {
+        return false;
+      }
+      turn.origin = origin;
+      turn.target = target;
+      turn.direction = direction;
+      turn.physicalNext = physicalNext;
+      turn.held = origin;
+      this.applyTransform(turn, origin);
+      return true;
+    }
+    if (!turn.clone || !turn.shadow) return false;
     turn.origin = origin;
     turn.target = target;
     turn.direction = direction;
@@ -453,7 +543,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
   }
 
   private applyTransform(turn: ActiveCoverTurn, position: number): void {
-    turn.layer.style.setProperty("transform", this.transformFor(turn.origin, position));
+    turn.motionNode.style.setProperty("transform", this.transformFor(turn.origin, position));
   }
 
   private finishTurn(
@@ -471,6 +561,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     if (this.turn === turn) this.turn = null;
     this.cleanupTurnElements(turn);
     this.options.writeRest(finalPosition);
+    if (!this.disposed) this.capture?.settled();
   }
 
   private cleanupTurnElements(turn: ActiveCoverTurn): void {
@@ -478,6 +569,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     turn.animation = null;
     this.setBusy(false);
     animation?.cancel();
-    turn.layer.remove();
+    if (turn.fullBleedSurface) turn.fullBleedSurface.remove();
+    else turn.legacyLayer?.remove();
   }
 }

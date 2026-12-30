@@ -557,7 +557,7 @@ describe("Zen UI Packet C: 硬件加速平滑翻页与边缘翻页交互契约",
       await touch(readerEl, "touchstart", 260);
       await touch(readerEl, "touchmove", 180);
       await act(async () => { vi.advanceTimersByTime(16); });
-      expect(readerEl.classList.contains("reader-swipe-dragging")).toBe(turnAnimation === "cover");
+      expect(readerEl.classList.contains("reader-swipe-dragging")).toBe(false);
 
       await touch(readerEl, "touchend", 180, true);
       expect(props.onRequestChapter).toHaveBeenCalledWith(1);

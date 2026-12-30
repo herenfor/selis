@@ -1,8 +1,12 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getFlipSnapshotPool, resetFlipSnapshotPool } from "../../render/bookFlipFullBleed";
+import { createChapterSeamFullBleedCover } from "../../render/coverFullBleed";
 import { CoverPageMotion } from "../../render/coverPageMotion";
+import { buildCurlTextureKey, resolveSurfaceLayoutForIframe } from "../../render/readerViewportSnapshot";
 import { desktopSettlePlan, settlePlan } from "../../render/pageMotion";
 import { interactionBusy } from "../../platform/cloudSyncActivity";
+import { ChapterSeam } from "../../ui/chapterSeam";
 
 interface FakeAnimationRun {
   frames: Keyframe[];
@@ -370,5 +374,381 @@ describe("CoverPageMotion (pure compositor driver)", () => {
     expect(backwardDone).toHaveBeenCalledTimes(1);
     expect(f.writeRest).toHaveBeenLastCalledWith(0);
     expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+});
+
+describe("CoverPageMotion full-bleed mobile/tablet surface (ER-0377)", () => {
+  let cleanups: Array<() => void> = [];
+  afterEach(() => {
+    for (const fn of cleanups) fn();
+    cleanups = [];
+  });
+
+  function createFullBleedFixture(options: {
+    progression?: "ltr" | "rtl";
+    viewportW?: number;
+    viewportH?: number;
+    safeTop?: number;
+    safeBottom?: number;
+    pages?: number;
+    initial?: number;
+    hasPhotoBackground?: boolean;
+  } = {}) {
+    const viewportW = options.viewportW ?? 390;
+    const viewportH = options.viewportH ?? 844;
+    const safeTop = options.safeTop ?? 44;
+    const safeBottom = options.safeBottom ?? 28;
+    const iframeH = viewportH - safeTop - safeBottom;
+    const pages = options.pages ?? 4;
+    const offsets = Array.from({ length: pages }, (_, i) => i * viewportW);
+
+    const outer = parseHTML(
+      '<html><body><div class="app" data-mobile-reader="true"><div class="reader"><div class="reader-turn-surface"><iframe id="f"></iframe></div></div></div></body></html>',
+    );
+    const outerDoc = outer.document;
+    const appEl = outerDoc.querySelector(".app") as HTMLElement;
+    const iframe = outerDoc.getElementById("f") as unknown as HTMLIFrameElement;
+
+    const inner = parseHTML(
+      '<html><head></head><body><epub-viewer id="epub-viewer"><p>Hello mobile cover</p></epub-viewer></body></html>',
+    );
+    const innerDoc = inner.document;
+    const viewer = innerDoc.getElementById("epub-viewer") as HTMLElement;
+
+    const runs: FakeAnimationRun[] = [];
+    let outerTransform = "none";
+    const drawCalls: Array<{ source: unknown; w: number; h: number }> = [];
+
+    const origDOMMatrix = globalThis.DOMMatrixReadOnly;
+    (globalThis as unknown as { DOMMatrixReadOnly: unknown }).DOMMatrixReadOnly = class {
+      m41 = 0;
+      constructor(value: string) {
+        const m = /translate(?:3d|X)\(\s*(-?[\d.]+)px/.exec(value);
+        this.m41 = m ? Number(m[1]) : 0;
+      }
+    };
+
+    const attachAnimate = (el: HTMLElement) => {
+      (el as unknown as { animate: unknown }).animate = (
+        frames: Keyframe[],
+        animOptions: KeyframeAnimationOptions,
+      ) => {
+        let resolve!: () => void;
+        let reject!: (error: unknown) => void;
+        const finished = new Promise<void>((ok, fail) => {
+          resolve = ok;
+          reject = fail;
+        });
+        finished.catch(() => {});
+        const run: FakeAnimationRun = {
+          frames,
+          options: animOptions,
+          cancelled: false,
+          finish: () => resolve(),
+          fail: (err) => reject(err),
+          updatePlaybackRate: vi.fn(),
+        };
+        runs.push(run);
+        return {
+          finished,
+          cancel: () => {
+            run.cancelled = true;
+            reject(new Error("cancelled"));
+          },
+          currentTime: 20,
+          playbackRate: 1,
+          effect: { getComputedTiming: () => ({ endTime: Number(animOptions.duration ?? 240) }) },
+          updatePlaybackRate: run.updatePlaybackRate,
+        };
+      };
+    };
+
+    Object.defineProperty(outerDoc, "defaultView", {
+      configurable: true,
+      value: {
+        innerWidth: viewportW,
+        innerHeight: viewportH,
+        devicePixelRatio: 2,
+        getComputedStyle: () => ({
+          backgroundColor: "rgb(250, 248, 240)",
+          transform: outerTransform,
+          translate: "none",
+        }),
+      },
+    });
+    Object.defineProperty(outerDoc.documentElement, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ left: 0, top: 0, width: viewportW, height: viewportH }),
+    });
+    Object.defineProperty(iframe, "isConnected", { configurable: true, value: true });
+    Object.defineProperty(iframe, "contentDocument", { configurable: true, value: innerDoc });
+    Object.defineProperty(iframe, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({ left: 0, top: safeTop, width: viewportW, height: iframeH }),
+    });
+    Object.defineProperty(innerDoc, "defaultView", {
+      configurable: true,
+      value: {
+        frameElement: iframe,
+        getComputedStyle: (el: Element) => ({
+          backgroundColor: el === innerDoc.body ? "rgb(250, 248, 240)" : "transparent",
+          transform: "none",
+        }),
+      },
+    });
+    Object.defineProperty(viewer, "isConnected", { configurable: true, value: true });
+
+    const origOuterCreate = outerDoc.createElement.bind(outerDoc);
+    outerDoc.createElement = ((tag: string) => {
+      const el = origOuterCreate(tag);
+      attachAnimate(el as unknown as HTMLElement);
+      if (tag.toLowerCase() === "canvas") {
+        (el as unknown as { getContext: unknown }).getContext = () => ({
+          drawImage: (source: unknown, _x: number, _y: number, w: number, h: number) => {
+            drawCalls.push({ source, w, h });
+          },
+        });
+      }
+      return el;
+    }) as typeof outerDoc.createElement;
+
+    const origInnerCreate = innerDoc.createElement.bind(innerDoc);
+    innerDoc.createElement = ((tag: string) => {
+      const el = origInnerCreate(tag);
+      attachAnimate(el as unknown as HTMLElement);
+      return el;
+    }) as typeof innerDoc.createElement;
+    attachAnimate(viewer);
+
+    const cloneSpy = vi.spyOn(viewer, "cloneNode");
+
+    // Pre-warm FlipSnapshotPool with fake ImageBitmaps for every page (simulates PixelCopy / idle warmup).
+    const pool = getFlipSnapshotPool(outerDoc);
+    const layout = resolveSurfaceLayoutForIframe(iframe, viewer, {
+      allowBlocked: true,
+      blocked: false,
+      photoBackground: false,
+      checkOwnViewer: false,
+    })!;
+    const progression = options.progression ?? "ltr";
+    for (const offset of offsets) {
+      const key = buildCurlTextureKey(
+        pool.sessionEpoch,
+        { viewer, progression, offset, sourceId: 1, paintRevision: 0, layoutKey: "ch0" },
+        layout,
+      );
+      pool.put(
+        key,
+        { width: viewportW * 2, height: viewportH * 2, close: vi.fn() } as unknown as ImageBitmap,
+        "native",
+      );
+    }
+
+    let currentScroll = options.initial ?? 0;
+    const events: string[] = [];
+    const preview = vi.fn((pos: number) => {
+      // Assert anti-flash invariant: full-bleed cover layer MUST already be mounted in `.app`
+      // and painted BEFORE live `#epub-viewer` scrolls to `target`!
+      const mounted = outerDoc.querySelector("[data-reader-cover-layer]");
+      events.push(`preview:${pos}:mounted=${Boolean(mounted)}:draws=${drawCalls.length}`);
+      currentScroll = pos;
+    });
+    const writeRest = vi.fn((pos: number) => {
+      currentScroll = pos;
+    });
+    const onFault = vi.fn();
+
+    const driver = new CoverPageMotion({
+      iframe,
+      layoutKey: () => "ch0",
+      sourceId: () => 1,
+      paintRevision: () => 0,
+      hasPhotoBackground: options.hasPhotoBackground,
+      viewer,
+      offsets,
+      step: viewportW,
+      columnsPerScreen: 1,
+      progression,
+      preview,
+      writeRest,
+      read: () => currentScroll,
+      onFault,
+    });
+
+    return {
+      outerDoc,
+      innerDoc,
+      appEl,
+      iframe,
+      viewer,
+      driver,
+      runs,
+      drawCalls,
+      cloneSpy,
+      events,
+      preview,
+      writeRest,
+      onFault,
+      setOuterTransform: (t: string) => { outerTransform = t; },
+      cleanup: () => {
+        driver.dispose();
+        resetFlipSnapshotPool(outerDoc, { dispose: true });
+        (globalThis as unknown as { DOMMatrixReadOnly: unknown }).DOMMatrixReadOnly = origDOMMatrix;
+      },
+    };
+  }
+
+  it("mounts 0..100vh full-bleed cover sheet on .app covering top safe area, skips DOM cloning, and mounts before preview(target) to prevent flash", async () => {
+    const f = createFullBleedFixture({ viewportW: 390, viewportH: 844, safeTop: 44, safeBottom: 28 });
+    cleanups.push(f.cleanup);
+
+    f.driver.write(120);
+    // Zero synchronous full-chapter DOM clone!
+    expect(f.cloneSpy).not.toHaveBeenCalled();
+    // Anti-flash ordering: canvas was drawn and mounted on .app BEFORE preview(390) moved the live viewer.
+    expect(f.events).toEqual(["preview:390:mounted=true:draws=1"]);
+
+    // Mounted on .app spanning full 0..100vh (including 44px top safe-area protection zone) at z-index 30.
+    const layer = f.outerDoc.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    expect(layer).not.toBeNull();
+    expect(layer.parentElement).toBe(f.appEl);
+    expect(layer.style.position).toBe("fixed");
+    expect(layer.style.top).toBe("0px");
+    expect(layer.style.width).toBe("390px");
+    expect(layer.style.height).toBe("844px");
+    expect(layer.style.zIndex).toBe("30");
+    // No legacy in-iframe clone layer mounted.
+    expect(f.innerDoc.querySelector("[data-reader-cover-layer]")).toBeNull();
+
+    const sheet = layer.querySelector(".reader-cover-bleed-sheet") as HTMLElement;
+    const shadow = layer.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(sheet.style.getPropertyValue("transform")).toBe("translate3d(-120px, 0, 0)");
+    expect(shadow.getAttribute("data-reader-cover-shadow")).toBe("next");
+    expect(shadow.style.getPropertyValue("top")).toBe("0");
+    expect(shadow.style.getPropertyValue("bottom")).toBe("0");
+    expect(shadow.style.getPropertyValue("left")).toBe("100%");
+
+    // Mid-flight WAAPI animation & interrupt reads compositor matrix from outer `.app` document cleanly.
+    const done = vi.fn();
+    f.driver.animateTo(390, settlePlan(270, 0.8), done);
+    expect(f.runs).toHaveLength(1);
+    f.setOuterTransform("translate3d(-250px, 0, 0)");
+    expect(f.driver.interrupt()).toEqual({ kind: "held", sample: { position: 250 } });
+
+    // Reversing back across origin to page 0 reuses the same full-bleed layer with zero DOM clone.
+    f.driver.animateTo(0, settlePlan(-250, -0.5), done);
+    f.runs[1].finish();
+    await flush();
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(0);
+    expect(f.outerDoc.querySelector("[data-reader-cover-layer]")).toBeNull();
+    expect(f.cloneSpy).not.toHaveBeenCalled();
+  });
+
+  it("also uses warm full-bleed bitmap on zero-safe-area mobile/tablet screens to eliminate DOM clone lag and flash", () => {
+    const f = createFullBleedFixture({ viewportW: 800, viewportH: 1200, safeTop: 0, safeBottom: 0 });
+    cleanups.push(f.cleanup);
+
+    f.driver.write(200);
+    expect(f.cloneSpy).not.toHaveBeenCalled();
+    expect(f.events).toEqual(["preview:800:mounted=true:draws=1"]);
+    const layer = f.outerDoc.querySelector("[data-reader-cover-layer]") as HTMLElement;
+    expect(layer).not.toBeNull();
+    expect(layer.style.height).toBe("1200px");
+  });
+
+  it("falls back cleanly to in-iframe DOM cover layer when photo background is active", () => {
+    const f = createFullBleedFixture({ hasPhotoBackground: true });
+    cleanups.push(f.cleanup);
+
+    f.driver.write(120);
+    expect(f.outerDoc.querySelector("[data-reader-cover-layer]")).toBeNull();
+    expect(f.innerDoc.querySelector("[data-reader-cover-layer]")).not.toBeNull();
+    expect(f.cloneSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("drives full-bleed .app cover sheet at chapter seams in both LTR and RTL without top safe-area clipping", async () => {
+    const f = createFullBleedFixture({ progression: "ltr", viewportW: 390, viewportH: 844, safeTop: 44, safeBottom: 28 });
+    cleanups.push(f.cleanup);
+
+    const outgoing = f.iframe;
+    const incoming = f.outerDoc.createElement("iframe") as unknown as HTMLIFrameElement;
+    f.outerDoc.querySelector(".reader-turn-surface")!.appendChild(incoming as unknown as Node);
+
+    const coverSurface = createChapterSeamFullBleedCover({
+      iframe: outgoing,
+      outgoing: { viewer: f.viewer, progression: "ltr", offset: 0, sourceId: 1, paintRevision: 0, layoutKey: "ch0" },
+      progression: "ltr",
+      direction: 1,
+      hasPhotoBackground: false,
+    });
+    expect(coverSurface).not.toBeNull();
+
+    const settled = vi.fn();
+    const seam = new ChapterSeam({
+      direction: 1,
+      current: outgoing as unknown as HTMLElement,
+      neighbor: incoming as unknown as HTMLElement,
+      width: 390,
+      progression: "ltr",
+      touch: true,
+      motion: "cover",
+      coverSurface,
+      onSettled: settled,
+      onFault: vi.fn(),
+    });
+    expect(seam.usesFullBleedCover).toBe(true);
+    expect(outgoing.style.getPropertyValue("visibility")).toBe("hidden");
+    expect(incoming.style.getPropertyValue("visibility")).toBe("visible");
+
+    const ticket = seam.beginDrag(1)!;
+    seam.drag(ticket, -140);
+    expect(coverSurface!.sheet.style.getPropertyValue("transform")).toBe("translate3d(-140px, 0, 0)");
+
+    seam.release(ticket, 1, 0.9);
+    expect(f.runs).toHaveLength(1);
+    expect(f.runs[0].frames[0].transform).toBe("translate3d(-140px, 0, 0)");
+    expect(f.runs[0].frames.at(-1)?.transform).toBe("translate3d(-390px, 0, 0)");
+
+    f.runs[0].finish();
+    await flush();
+    expect(settled).toHaveBeenCalledWith(true);
+
+    seam.dispose();
+    expect(f.outerDoc.querySelector("[data-reader-cover-layer]")).toBeNull();
+
+    // RTL forward: outgoing slides RIGHT with LEFT-edge shadow.
+    const rtl = createFullBleedFixture({ progression: "rtl", viewportW: 390, viewportH: 844, safeTop: 44, safeBottom: 28 });
+    cleanups.push(rtl.cleanup);
+    const rtlIncoming = rtl.outerDoc.createElement("iframe") as unknown as HTMLIFrameElement;
+    rtl.outerDoc.querySelector(".reader-turn-surface")!.appendChild(rtlIncoming as unknown as Node);
+    const rtlCover = createChapterSeamFullBleedCover({
+      iframe: rtl.iframe,
+      outgoing: { viewer: rtl.viewer, progression: "rtl", offset: 0, sourceId: 1, paintRevision: 0, layoutKey: "ch0" },
+      progression: "rtl",
+      direction: 1,
+      hasPhotoBackground: false,
+    });
+    expect(rtlCover).not.toBeNull();
+    const rtlSeam = new ChapterSeam({
+      direction: 1,
+      current: rtl.iframe as unknown as HTMLElement,
+      neighbor: rtlIncoming as unknown as HTMLElement,
+      width: 390,
+      progression: "rtl",
+      touch: true,
+      motion: "cover",
+      coverSurface: rtlCover,
+      onSettled: vi.fn(),
+      onFault: vi.fn(),
+    });
+    expect(rtlSeam.usesFullBleedCover).toBe(true);
+    const rtlTicket = rtlSeam.beginDrag(1)!;
+    rtlSeam.drag(rtlTicket, -140);
+    expect(rtlCover!.sheet.style.getPropertyValue("transform")).toBe("translate3d(140px, 0, 0)");
+    const rtlShadow = rtl.outerDoc.querySelector("[data-reader-cover-shadow]") as HTMLElement;
+    expect(rtlShadow.getAttribute("data-reader-cover-shadow")).toBe("prev");
+    rtlSeam.dispose();
+    expect(rtl.outerDoc.querySelector("[data-reader-cover-layer]")).toBeNull();
   });
 });

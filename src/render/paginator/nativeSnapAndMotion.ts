@@ -531,18 +531,14 @@ export function setSnapshotBlocked(host: NativeSnapAndMotionHost, blocked: boole
   const next = Boolean(blocked);
   if (host.snapshotBlocked === next) return;
   host.snapshotBlocked = next;
-  if (host.pageMotion?.driver instanceof CurlPageMotion) {
-    host.pageMotion.driver.setSnapshotBlocked(next);
-  }
+  host.pageMotion?.driver.setSnapshotBlocked?.(next);
 }
 
 export function setHasPhotoBackground(host: NativeSnapAndMotionHost, active: boolean): void {
   const next = Boolean(active);
   if (host.hasPhotoBackground === next) return;
   host.hasPhotoBackground = next;
-  if (host.pageMotion?.driver instanceof CurlPageMotion) {
-    host.pageMotion.driver.setHasPhotoBackground(next);
-  }
+  host.pageMotion?.driver.setHasPhotoBackground?.(next);
 }
 
 export function setMotionWindowForeground(host: NativeSnapAndMotionHost, foreground: boolean): void {

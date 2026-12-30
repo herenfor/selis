@@ -1,6 +1,7 @@
 import type { MutableRefObject } from "react";
 import type { ChapterPaginator, ChapterState } from "../../render/paginator";
 import { createChapterSeamFullBleedFlip, type ChapterSeamFlipSurface } from "../../render/bookFlipFullBleed";
+import { createChapterSeamFullBleedCover, type ChapterSeamCoverSurface } from "../../render/coverFullBleed";
 import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
 import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
@@ -279,6 +280,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     ctx.idleGate.beginHold(ctx.seamHoldKey);
     let curlSheet: ChapterSeamCurlSheet | null = null;
     let flipSurface: ChapterSeamFlipSurface | null = null;
+    let coverSurface: ChapterSeamCoverSurface | null = null;
     if (motion === "curl") {
       if (direction === 1) {
         curlSheet = p.takeChapterSeamSheet?.() ?? null;
@@ -304,6 +306,17 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
           hasPhotoBackground: ctx.hasPhotoBackgroundRef?.current ?? false,
         });
       }
+    } else if (motion === "cover") {
+      const outgoingSource = p.getCurlSource?.() ?? null;
+      if (outgoingSource) {
+        coverSurface = createChapterSeamFullBleedCover({
+          iframe: current.iframe,
+          outgoing: outgoingSource,
+          progression: p.pageProgression,
+          direction,
+          hasPhotoBackground: ctx.hasPhotoBackgroundRef?.current ?? false,
+        });
+      }
     }
     ctx.chapterTrack.reveal(track.slots, current, direction);
     let seam: ChapterSeam | null = null;
@@ -320,6 +333,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         surfaceBackground: ctx.cachedSurfaceBgRef.current,
         curlSheet,
         flipSurface,
+        coverSurface,
         laterSource: curlSheet?.setLaterSource ? (direction === 1 ? neighborPaginator : p).getCurlSource?.() : null,
         onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
         onFault: (error, targetScreen) => {
@@ -336,6 +350,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     } catch {
       curlSheet?.release();
       flipSurface?.remove();
+      coverSurface?.remove();
       ctx.chapterTrack.release(track.slots, current);
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
       return null;

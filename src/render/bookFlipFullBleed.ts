@@ -40,7 +40,7 @@ const RETRY_MS = [90, 240];
  * uncovered. Devices with zero safe-area insets (e.g. fullscreen landscape tablets) get
  * 100% native vector sharpness via live DOM clones inside the iframe (`createFlipSurface`).
  */
-function needsSafeAreaBleed(layout: SurfaceLayout | undefined): boolean {
+export function needsSafeAreaBleed(layout: SurfaceLayout | undefined): boolean {
   if (!layout?.fullBleed) return false;
   const bottomGap = layout.fullBleed.height - (layout.contentOffsetY + layout.contentHeight);
   return layout.contentOffsetY > 1 || bottomGap > 1;
@@ -189,6 +189,8 @@ export interface FullBleedFlipCaptureOptions {
   readonly snapshotBlocked?: boolean;
   readonly hasPhotoBackground?: boolean;
   readonly spread?: boolean;
+  /** Capture full-bleed mobile/tablet bitmaps even when safe-area insets are 0 (used by cover turns). */
+  readonly alwaysFullBleed?: boolean;
   readonly snapshotProvider?: SnapshotProvider;
 }
 
@@ -227,6 +229,8 @@ export interface WarmFlipPageOptions {
    * clones stay untouched.
    */
   readonly spreadSeam?: boolean;
+  /** Warm mobile/tablet full-bleed bitmaps even when safe-area insets are 0 (used by cover turns). */
+  readonly alwaysFullBleed?: boolean;
   readonly layoutOverride?: SurfaceLayout;
 }
 
@@ -274,7 +278,7 @@ export async function warmFlipPageSource(
     checkOwnViewer: false,
   });
   if (!layout) return false;
-  if (!options?.spreadSeam && !needsSafeAreaBleed(layout)) return false;
+  if (!options?.spreadSeam && !options?.alwaysFullBleed && !needsSafeAreaBleed(layout)) return false;
   const resolvedLayout = layout;
   const pool = getFlipSnapshotPool(outerDoc);
   const sessionEpoch = pool.sessionEpoch;
@@ -476,7 +480,9 @@ export class FlipViewportCapture {
       photoBackground: this.photoBackground,
       checkOwnViewer: true,
     });
-    const wantsFullBleedCapture = Boolean(layout?.fullBleed) && (needsSafeAreaBleed(layout) || Boolean(this.options.spread));
+    const wantsFullBleedCapture = Boolean(layout?.fullBleed) && (
+      Boolean(this.options.alwaysFullBleed) || needsSafeAreaBleed(layout) || Boolean(this.options.spread)
+    );
     if (!wantsFullBleedCapture || Math.abs(layout!.swipeOffset) > 0.5) return;
     const resolvedLayout = layout!;
     const resolved = this.resolveKey(resolvedLayout);
@@ -642,6 +648,17 @@ function paintFlipFaceCanvases(
     scratch.width = 0;
     scratch.height = 0;
   }
+}
+
+export function paintFullBleedPageCanvas(
+  canvas: HTMLCanvasElement,
+  page: CurlPageSource,
+  layout: SurfaceLayout,
+  fallbackIframe: HTMLIFrameElement,
+  paper: string,
+  cacheOnly = false,
+): boolean {
+  return paintFlipFaceCanvases([{ canvas, half: "full" }], page, layout, fallbackIframe, paper, cacheOnly);
 }
 
 interface FullBleedFlipDom {
