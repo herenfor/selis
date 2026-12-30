@@ -13,7 +13,7 @@ import { formatEntryCreators, formatSeriesLabel, formatShelfTime, type ShelfEntr
 import { CreatorLabels } from "../../ui/shelfView/CreatorLabels";
 import { shelfProgressLabel, shelfReadingStatus } from "../../ui/shelfProgressDisplay";
 import { uiPlural, uiText, useUiText } from "../../ui/localization/UiLanguageProvider";
-import { useShelfPress, shelfLongPressKind, type ShelfLongPress } from "../../ui/shelfPress";
+import { useShelfPress, shelfLongPressKind, type ShelfLongPress, type ShelfPressPoint } from "../../ui/shelfPress";
 import { isShelfCardActionTarget } from "../../ui/shelfCardEventScope";
 import { getRuntimeCapabilities } from "../../platform/runtimeCapabilities";
 import {
@@ -220,7 +220,7 @@ export interface ShelfCardProps {
   onToggleSelected(id: string): void;
   onToggleFavorite?(entry: ShelfEntry): void;
   onRequestMenu?(target: ShelfMenuTarget, opener: ShelfMenuOpener): void;
-  onLongPress?(entry: ShelfEntry, kind: ShelfLongPress, point: { x: number; y: number; pointerId?: number }): void;
+  onLongPress?(entry: ShelfEntry, kind: ShelfLongPress, point: ShelfPressPoint): void;
 }
 
 export const ShelfCard = memo(function ShelfCard(props: ShelfCardProps) {

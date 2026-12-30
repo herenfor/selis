@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import type { Book } from "../../core/types";
 import { nextLinearIndex, spineItemPath } from "../../core/book";
-import type { ChapterPaginator, ChapterState, ReaderNoteForPaginator } from "../../render/paginator";
+import type { ChapterPaginator, ChapterState, ReaderNoteForPaginator, TurnMotionMode } from "../../render/paginator";
+import { warmFlipPageSource } from "../../render/bookFlipFullBleed";
+import { warmCurlPageSource } from "../../render/readerViewportSnapshot";
+import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { ResourceServer } from "../../render/resources";
 import type { ReaderSettings } from "../../render/settings";
 import type { ReaderPaintHandle } from "../../render/visual/readerVisualPaint";
@@ -71,6 +74,9 @@ export interface UsePagedPreloadAndWarmupOptions {
   readonly scrollReverseDirRef: MutableRefObject<1 | -1 | 0>;
   readonly scrollReverseLockUntilRef: MutableRefObject<number>;
   readonly latestRenderSettingsRef: MutableRefObject<ReaderSettings>;
+  readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
+  readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly leafSlotRef?: MutableRefObject<SpreadLeafSlot | undefined>;
   readonly preloadAllowedRef: MutableRefObject<boolean>;
   readonly livePreviewRef: MutableRefObject<boolean>;
   readonly tabSuspendedRef: MutableRefObject<boolean>;
@@ -113,6 +119,8 @@ export interface UsePagedPreloadAndWarmupOptions {
   } | null>;
 }
 
+const INTRA_TEXTURE_WARM_DELAY_MS = 40;
+
 export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) {
   const {
     book,
@@ -136,6 +144,141 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
   const warmupAbortRef = useRef<AbortController | null>(null);
   const warmupRunningRef = useRef(false);
   const warmupSlotRef = useRef<PaginatorSlot | null>(null);
+  const curlWarmAbortRef = useRef<AbortController | null>(null);
+  const curlWarmRunningRef = useRef(false);
+  const curlWarmDirtyRef = useRef(false);
+
+  const abortCurlWarmup = (): void => {
+    idleGate.cancel(gateKeys.curlWarmTaskKey);
+    const controller = curlWarmAbortRef.current;
+    curlWarmAbortRef.current = null;
+    controller?.abort();
+    curlWarmRunningRef.current = false;
+    curlWarmDirtyRef.current = false;
+  };
+
+  const canWarmCurlTextures = (): boolean =>
+    typeof createImageBitmap === "function" &&
+    !opts.leafSlotRef?.current &&
+    !backgroundHeld() &&
+    !opts.presentationStandbyRef.current &&
+    !opts.tabSuspendedRef.current &&
+    (opts.turnMotionRef.current === "curl" || opts.turnMotionRef.current === "flip") &&
+    !opts.hasPhotoBackgroundRef.current &&
+    !server.mediaCacheBudgetExceeded;
+
+  const runCurlTextureWarmup = (): void => {
+    if (!canWarmCurlTextures()) return;
+    if (curlWarmRunningRef.current) {
+      curlWarmDirtyRef.current = true;
+      return;
+    }
+    if (idleGate.isBusy()) {
+      scheduleCurlTextureWarmup();
+      return;
+    }
+    const active = opts.activeSlotRef.current;
+    if (!active?.paginator || active.spineIndex === null || !active.ready || active.state.status !== "ready") return;
+
+    const candidates: Array<{ slot: PaginatorSlot; pageIndex: number }> = [];
+    const curPage = active.paginator.currentPage;
+    const totalPages = active.paginator.pageCount;
+    const isSpread = active.state.effectiveColumns === 2;
+    const motionMode = opts.turnMotionRef.current;
+    const dir: 1 | -1 = preloadSchedule.direction === -1 ? -1 : 1;
+    const activeSpine = active.spineIndex;
+    const pushActivePage = (pageIndex: number): void => {
+      if (pageIndex >= 0 && pageIndex < totalPages) {
+        candidates.push({ slot: active, pageIndex });
+      }
+    };
+    const pushReadySpare = (spineIdx: number): void => {
+      if (spineIdx < 0 || spineIdx === activeSpine) return;
+      const spare = opts.spareSlotsRef.current.find(
+        (slot) =>
+          slot.spineIndex === spineIdx &&
+          slot.ready &&
+          slot.paginator?.isDisplayReady &&
+          slot.state.status === "ready" &&
+          sameRenderingSettings(slot.renderSettings, opts.latestRenderSettingsRef.current),
+      );
+      if (!spare?.paginator) return;
+      const edgePage = spineIdx > activeSpine ? 0 : Math.max(0, spare.paginator.pageCount - 1);
+      candidates.push({ slot: spare, pageIndex: edgePage });
+    };
+
+    // Proactively warm in active reading direction (2-page lookahead + immediate opposite page +
+    // chapter-boundary spare) so rapid consecutive swipes always hit the GPU/ImageBitmap LRU.
+    if (isSpread || motionMode === "curl") pushActivePage(curPage);
+    pushActivePage(curPage + dir);
+    pushActivePage(curPage + 2 * dir);
+    pushActivePage(curPage - dir);
+    const nearForwardBoundary = totalPages > 0 && curPage >= totalPages - 2;
+    const nearBackwardBoundary = totalPages > 0 && curPage <= 1;
+    if (dir === 1) {
+      if (nearForwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
+      if (nearBackwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+    } else {
+      if (nearBackwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, -1));
+      if (nearForwardBoundary) pushReadySpare(nextLinearIndex(book, activeSpine, 1));
+    }
+    if (candidates.length === 0) return;
+
+    const controller = new AbortController();
+    curlWarmAbortRef.current?.abort();
+    curlWarmAbortRef.current = controller;
+    curlWarmRunningRef.current = true;
+    const unsubscribeYield = idleGate.subscribeYield(() => {
+      controller.abort();
+      if (curlWarmAbortRef.current === controller) curlWarmAbortRef.current = null;
+      curlWarmRunningRef.current = false;
+      if (canWarmCurlTextures()) scheduleCurlTextureWarmup();
+    });
+
+    void (async () => {
+      try {
+        for (const { slot, pageIndex } of candidates) {
+          if (controller.signal.aborted || idleGate.isBusy() || !canWarmCurlTextures()) return;
+          const paginator = slot.paginator;
+          if (!paginator || !slot.ready || !paginator.isDisplayReady) continue;
+          const source = paginator.getCurlSource(pageIndex);
+          if (!source) continue;
+          const warmOptions = {
+            signal: controller.signal,
+            hasPhotoBackground: opts.hasPhotoBackgroundRef.current,
+            getLatestRevision: () => paginator.getCurlSource(pageIndex)?.paintRevision ?? -1,
+          };
+          if (opts.turnMotionRef.current === "flip") {
+            await warmFlipPageSource(slot.iframe, source, {
+              ...warmOptions,
+              spreadSeam: isSpread,
+            });
+          } else {
+            await warmCurlPageSource(slot.iframe, source, warmOptions);
+          }
+        }
+      } catch {
+        // Best-effort off-frame GPU warmup; transient failures leave fallback intact.
+      } finally {
+        unsubscribeYield();
+        if (curlWarmAbortRef.current === controller) curlWarmAbortRef.current = null;
+        curlWarmRunningRef.current = false;
+        if (curlWarmDirtyRef.current && !controller.signal.aborted && canWarmCurlTextures()) {
+          curlWarmDirtyRef.current = false;
+          scheduleCurlTextureWarmup(INTRA_TEXTURE_WARM_DELAY_MS);
+        }
+      }
+    })();
+  };
+
+  function scheduleCurlTextureWarmup(delayMs = INTRA_TEXTURE_WARM_DELAY_MS): void {
+    idleGate.cancel(gateKeys.curlWarmTaskKey);
+    if (!canWarmCurlTextures()) return;
+    idleGate.scheduleWhenIdle(gateKeys.curlWarmTaskKey, runCurlTextureWarmup, {
+      delayMs,
+      preferIdleCallback: true,
+    });
+  }
 
   const backgroundHeld = (): boolean =>
     backgroundPausedRef.current ||
@@ -160,6 +303,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     preloadSchedule.nearBoundary(opts.activeSlotRef.current?.state);
 
   const disposeSpareSlot = (slot: PaginatorSlot): void => {
+    if (slot.iframe === opts.chapterTurn.retainedOutgoingIframe) return;
     const index = opts.spareSlotsRef.current.indexOf(slot);
     if (index < 0) return;
     opts.chapterTrack.discard(slot);
@@ -184,6 +328,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     opts.joinsRef.current?.cancelWait();
     opts.seamOpsRef.current?.clearSeamPrewarm();
     opts.sparesStaleFromPreviewRef.current = false;
+    abortCurlWarmup();
     clearPreloadTimer();
     for (const slot of [...opts.spareSlotsRef.current]) disposeSpareSlot(slot);
   };
@@ -257,6 +402,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
         opts.joinsRef.current?.sync();
         if (opts.joinsRef.current?.live(slot)) opts.onVisibleTargetsChangeRef.current?.();
         opts.seamOpsRef.current?.scheduleSeamPrewarm();
+        scheduleCurlTextureWarmup();
       }
       queueAdjacentPreloads(150);
     })().finally(() => {
@@ -758,10 +904,12 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
   const pauseBackgroundWarmupForInput = (): void => {
     idleGate.noteInput();
     cancelPreloadDispatch();
+    abortCurlWarmup();
     abortWarmupWork();
     if (opts.preloadAllowedRef.current && opts.latestRenderSettingsRef.current.readingMode !== "scroll") {
       queueAdjacentPreloads(500);
     }
+    scheduleCurlTextureWarmup();
   };
 
   const cacheDepartingChapter = (slot: PaginatorSlot): void => {
@@ -945,9 +1093,11 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     }
     return () => {
       cancelPreloadDispatch();
+      abortCurlWarmup();
       idleGate.cancel(gateKeys.preloadTaskKey);
       idleGate.cancel(gateKeys.warmupTaskKey);
       idleGate.cancel(gateKeys.prewarmTaskKey);
+      idleGate.cancel(gateKeys.curlWarmTaskKey);
       idleGate.setBusyProbe(gateKeys.motionProbeKey, null);
       unsubscribeActivity?.();
       for (const key of [
@@ -978,6 +1128,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
         backgroundPausedRef.current = true;
         idleGate.beginHold(gateKeys.hiddenHoldKey);
         clearPreloadTimer();
+        abortCurlWarmup();
         const pendingPreload = preloadInFlightSlotRef.current;
         if (pendingPreload) disposeSpareSlot(pendingPreload);
         abortWarmupWork();
@@ -989,6 +1140,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       if (opts.tabSuspendedRef.current) return;
       opts.activeSlotRef.current?.paginator?.setMotionWindowForeground?.(!opts.presentationStandbyRef.current);
       if (opts.preloadAllowedRef.current) queueAdjacentPreloads(250);
+      scheduleCurlTextureWarmup();
     };
     document.addEventListener("visibilitychange", syncBackgroundPreparation);
     syncBackgroundPreparation();
@@ -1003,6 +1155,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       opts.updateSwipePreviewRef.current(null);
       opts.seamOpsRef.current?.cancelSeam();
       clearPreloadTimer();
+      abortCurlWarmup();
       abortWarmupWork();
       disposeSpareSlots();
       return;
@@ -1012,6 +1165,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     if (opts.preloadAllowedRef.current && !opts.presentationStandbyRef.current) {
       queueAdjacentPreloads(250);
     }
+    scheduleCurlTextureWarmup();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTabSuspended]);
 
@@ -1031,6 +1185,7 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     resetFullBookWarmup,
     abortWarmupWork,
     queueAdjacentPreloads,
+    scheduleCurlTextureWarmup,
     pauseBackgroundWarmupForInput,
     cacheDepartingChapter,
     promotePreparedChapter,

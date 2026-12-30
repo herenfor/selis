@@ -36,6 +36,167 @@ describe("planPresentationLayers", () => {
     expect(plan.layers.map(layer => layer.key)).toEqual(["paged-run:4", "pair:0:1", "pair:2:3"]);
     expect(plan.lookaheadIndex).toBe(-1);
     expect(plan.exitIndex).toBe(4);
+    expect(plan.extraClassifyIndices).toBeUndefined();
+  });
+
+  it("overlayPairWindow keeps 4 front-matter pairs resident on ordinary spine 8 with warmDirection=+1 and collapses under budget", () => {
+    const novel = { spine: Array.from({ length: 12 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const pairs: SingleLeafSpread[] = [
+      { left: 0, right: 1 },
+      { left: 2, right: 3 },
+      { left: 4, right: 5 },
+      { left: 6, right: 7 },
+    ];
+    const classify = (i: number) => (i < 8 ? pairs[Math.floor(i / 2)] : null);
+
+    // Flip/curl standing on ordinary chapter 8 with initial warmDirection = +1 keeps all 4 pairs + Paged 8.
+    const overlayPlan = planPresentationLayers(novel, 8, null, classify, {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+    });
+    expect(overlayPlan.layers.filter((l) => l.kind === "paged").map((l) => `${l.key}@${l.spineIndex}:${l.role}`))
+      .toEqual(["paged@8:main"]);
+    expect(overlayPlan.layers.filter((l) => l.kind === "pair").map((l) => l.key))
+      .toEqual(["pair:6:7", "pair:4:5", "pair:2:3", "pair:0:1"]);
+
+    // Walking backward across 8 -> 6:7 -> 4:5 -> 2:3 -> 0:1 keeps all 4 pairs resident and preserves DOM order.
+    let prevOrder = overlayPlan.layers.map((l) => l.key);
+    let prevLayers = overlayPlan.layers;
+    for (const [spineIndex, current] of [[7, pairs[3]], [5, pairs[2]], [3, pairs[1]], [1, pairs[0]]] as const) {
+      const nextPlan = planPresentationLayers(novel, spineIndex, current, classify, {
+        key: "paged",
+        spineIndex: 8,
+        immediateOnly: true,
+        overlayPairWindow: true,
+        warmDirection: -1,
+        previous: prevLayers,
+      });
+      const pairKeys = nextPlan.layers.filter((l) => l.kind === "pair").map((l) => l.key);
+      expect(new Set(pairKeys)).toEqual(new Set(["pair:0:1", "pair:2:3", "pair:4:5", "pair:6:7"]));
+      expect(pairKeys).toHaveLength(4);
+      const ordered = orderPresentationLayers(nextPlan.layers, prevOrder);
+      let lastOld = -1;
+      for (const layer of ordered) {
+        const oldIdx = prevOrder.indexOf(layer.key);
+        if (oldIdx !== -1) {
+          expect(oldIdx).toBeGreaterThan(lastOld);
+          lastOld = oldIdx;
+        }
+      }
+      prevOrder = ordered.map((l) => l.key);
+      prevLayers = nextPlan.layers;
+    }
+
+    // Over media budget (overlayPairWindow = false) collapses back to immediate neighbor pair:6:7 only.
+    const budgeted = planPresentationLayers(novel, 8, null, classify, {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: false,
+      warmDirection: 0,
+      previous: overlayPlan.layers,
+    });
+    expect(budgeted.layers.map((l) => l.key)).toEqual(["paged", "pair:6:7"]);
+    expect(budgeted.extraClassifyIndices).toBeUndefined();
+
+    // Unclassified backward frontier emits extraClassifyIndices for proactive classification.
+    const partial = planPresentationLayers(novel, 8, null, (i) => (i === 6 || i === 7 ? pairs[3] : i >= 8 ? null : undefined), {
+      key: "paged",
+      spineIndex: 8,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+    });
+    expect(partial.extraClassifyIndices).toEqual([5]);
+  });
+
+  it("overlayPairWindow preserves already-resident opposite standby exits across warmDirection flips on an ordinary chapter without thrashing", () => {
+    // Ordinary ch 8, solo plate ch 9, ordinary ch 10 (current), solo plate ch 11, ordinary ch 12, ordinary ch 13.
+    const novel = { spine: Array.from({ length: 14 }, (_, i) => ({ idref: String(i), linear: true })) } as unknown as Book;
+    const plate9: SingleLeafSpread = { left: 9, right: null };
+    const plate11: SingleLeafSpread = { left: 11, right: null };
+    const classify = (i: number) => (i === 9 ? plate9 : i === 11 ? plate11 : null);
+
+    // 1) Initial forward render on ch 10 mounts ch 12 exit alongside adjacent plates 9 and 11.
+    const step1 = planPresentationLayers(novel, 10, null, classify, {
+      key: "paged",
+      spineIndex: 10,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+    });
+    expect(step1.exitIndex).toBe(12);
+    expect(step1.layers.map((l) => `${l.key}@${l.spineIndex}:${l.role}`)).toEqual([
+      "paged-run:12@12:standby",
+      "paged@10:main",
+      "pair:9:-@9:standby",
+      "pair:11:-@11:standby",
+    ]);
+
+    // 2) Flipping warmDirection to -1 mounts ch 8 exit while retaining ch 12 (no unmount!).
+    const step2 = planPresentationLayers(novel, 10, null, classify, {
+      key: "paged",
+      spineIndex: 10,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: -1,
+      previous: step1.layers,
+    });
+    expect(step2.exitIndex).toBe(8);
+    expect(step2.exitKey).toBe("paged-run:8:end");
+    const step2Ordered = orderPresentationLayers(step2.layers, step1.layers.map((l) => l.key));
+    expect(step2Ordered.map((l) => `${l.key}@${l.spineIndex}:${l.role}`)).toEqual([
+      "paged-run:12@12:standby",
+      "paged@10:main",
+      "pair:9:-@9:standby",
+      "pair:11:-@11:standby",
+      "paged-run:8:end@8:standby",
+    ]);
+
+    // 3) Repeated +1 <-> -1 flips on ch 10 produce ZERO unmounts, ZERO remounts, and identical key order!
+    let prevLayers = step2.layers;
+    let prevOrder = step2Ordered.map((l) => l.key);
+    for (const dir of [1, -1, 1, -1, 1, -1] as const) {
+      const next = planPresentationLayers(novel, 10, null, classify, {
+        key: "paged",
+        spineIndex: 10,
+        immediateOnly: true,
+        overlayPairWindow: true,
+        warmDirection: dir,
+        previous: prevLayers,
+      });
+      const ordered = orderPresentationLayers(next.layers, prevOrder);
+      expect(ordered.map((l) => l.key)).toEqual(prevOrder);
+      expect(next.exitIndex).toBe(dir === 1 ? 12 : 8);
+      prevLayers = next.layers;
+      prevOrder = ordered.map((l) => l.key);
+    }
+
+    // 4) Leaving the pair neighborhood (advancing to ordinary ch 13) releases all standby exits cleanly.
+    const deepOrdinary = planPresentationLayers(novel, 13, null, classify, {
+      key: "paged",
+      spineIndex: 10,
+      immediateOnly: true,
+      overlayPairWindow: true,
+      warmDirection: 1,
+      previous: prevLayers,
+    });
+    expect(deepOrdinary.layers.map((l) => `${l.key}@${l.spineIndex}:${l.role}`)).toEqual(["paged@13:main"]);
+
+    // 5) Under media budget pressure (overlayPairWindow: false), opposite standby exit collapses immediately.
+    const budgeted = planPresentationLayers(novel, 10, null, classify, {
+      key: "paged",
+      spineIndex: 10,
+      immediateOnly: true,
+      overlayPairWindow: false,
+      warmDirection: 1,
+      previous: prevLayers,
+    });
+    expect(budgeted.layers.some((l) => l.spineIndex === 8)).toBe(false);
+    expect(budgeted.layers.some((l) => l.spineIndex === 12)).toBe(true);
   });
 
   it.each([true, false])("reuses solo and paired exits across promotion and drops them on reversal (cover=%s)", (immediateOnly) => {

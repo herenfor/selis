@@ -42,7 +42,7 @@ function fixture() {
   const last = slot(3, 7, 1, 0);
   let isolated: boolean | undefined = true;
   const fill = new ChapterFillCoordinator({
-    book, settings, projection: null, active, spares: [next, last], slide: true,
+    book, settings, projection: null, active, spares: [next, last], motion: settings.turnAnimation,
     kind: index => index === 0 ? (isolated ? "isolated" : undefined) : "ordinary",
     resolveKind: async () => { isolated = true; return "isolated"; },
     neighbor: (index, direction) => index + direction, onLeaves: vi.fn(),

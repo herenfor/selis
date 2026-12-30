@@ -54,12 +54,12 @@
   background: var(--panel-surface);
   color: var(--fg);
   overflow: hidden;
-  will-change: transform;
-  animation: var(--push-enter);
+  will-change: transform, opacity;
+  animation: var(--dialog-enter);
 }
 
 .shelf-settings-layer.is-split.is-closing .shelf-settings-split {
-  animation: var(--push-exit);
+  animation: var(--dialog-exit);
 }
 
 /* 阅读器内的“阅读设置”：盖在阅读工具栏和“更多”弹层之上。 */
@@ -107,6 +107,27 @@
   animation: var(--dialog-exit);
 }
 
+/* Prepared-closed real Settings home: 2-frame invisible raster warm, then zero-layer rest. */
+.shelf-settings-layer.is-prepared {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.shelf-settings-layer.is-prepared.is-warming {
+  visibility: visible;
+  opacity: 0.001;
+  z-index: var(--z-ui-warmup);
+}
+
+.shelf-settings-layer.is-prepared :is(.shelf-settings-backdrop, .shelf-settings-window, .shelf-settings-split, .shelf-settings-sheet, .shelf-settings-scroll) {
+  animation: none;
+  transition: none;
+  will-change: auto;
+  pointer-events: none;
+}
+
 .shelf-settings-nav {
   flex: 0 0 clamp(196px, calc(204px * var(--ui-scale, 1)), 252px);
   display: flex;
@@ -141,6 +162,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -214,6 +236,10 @@
 
 .shelf-settings-nav-icon {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   color: var(--accent);
 }
@@ -355,7 +381,7 @@
 .shelf-settings-error {
   margin: 0;
   font-size: var(--fs-caption);
-  color: #b91c1c;
+  color: var(--error);
 }
 
 .shelf-settings-control {
@@ -542,6 +568,35 @@
   opacity: 0.45;
 }
 
+/* 非列表卡片本身已带 14px 16px 内边距与 14px 纵向间距，直属行控件与兄弟控件保持左右齐平且不画多余分隔线。 */
+.shelf-settings-card:not(.is-list) > .shelf-settings-row,
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap > .shelf-settings-row {
+  min-height: 36px;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row,
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap > .shelf-settings-row {
+  min-height: 44px;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap {
+  border-bottom: 0;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip:not(.has-action) > .shelf-settings-row-tip {
+  right: 22px;
+}
+
+.shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 48px;
+}
+
+.app[data-touch-ui="true"] .shelf-settings-card:not(.is-list) > .shelf-settings-row-wrap.has-tip.is-switch > .shelf-settings-row-tip.is-switch-tip {
+  right: 54px;
+}
+
 .shelf-settings-actions {
   display: flex;
   flex-wrap: wrap;
@@ -603,9 +658,9 @@
   box-sizing: border-box;
   background: var(--panel-surface);
   color: var(--fg);
-  will-change: transform;
-  /* Native horizontal push from the right edge (motionKinds.css). */
-  animation: var(--push-enter);
+  will-change: transform, opacity;
+  /* Full-screen settings page opens and closes as a floating layer (§2.1). */
+  animation: var(--dialog-enter);
 }
 
 /* A section page pushed horizontally over the home (sync, data, storage, about).
@@ -616,6 +671,8 @@
   inset: 0;
   z-index: 1;
   box-shadow: -8px 0 28px rgba(0, 0, 0, 0.14);
+  will-change: transform;
+  animation: var(--push-enter);
 }
 
 .shelf-settings-sheet.is-sub.is-leaving {
@@ -636,7 +693,13 @@
 }
 
 .shelf-settings-layer.is-page.is-closing .shelf-settings-sheet {
-  animation: var(--push-exit);
+  animation: var(--dialog-exit);
+}
+
+.shelf-settings-layer.is-page.is-prepared .shelf-settings-sheet,
+.shelf-settings-layer.is-split.is-prepared .shelf-settings-split {
+  animation: none;
+  will-change: auto;
 }
 
 .shelf-settings-sheet .shelf-settings-head {
@@ -718,31 +781,6 @@
   right: -5px;
   border: 2px solid var(--bg);
   line-height: 14px;
-}
-
-.shelf-quick-filter-anchor {
-  position: relative;
-  display: flex;
-  flex: 1 1 320px;
-  min-width: 0;
-  max-width: 480px;
-}
-
-.shelf-quick-filter-anchor > .shelf-quick-filter-box {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
-}
-
-.shelf-search-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.shelf-search-row > .shelf-quick-filter-box {
-  flex: 1;
-  min-width: 0;
 }
 
 /* ---- 筛选摘要 ---- */
@@ -883,6 +921,30 @@
 
 .shelf-filter-layer.is-sheet.is-closing .shelf-filter-panel {
   animation: var(--sheet-exit);
+}
+
+/* Prepared-closed real Filter panel: 2-frame invisible raster warm, then zero-layer rest. */
+.shelf-filter-layer.is-prepared {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.shelf-filter-layer.is-prepared.is-warming {
+  visibility: visible;
+  opacity: 0.001;
+  z-index: var(--z-ui-warmup);
+}
+
+.shelf-filter-layer.is-prepared .shelf-filter-backdrop,
+.shelf-filter-layer.is-prepared .shelf-filter-panel,
+.shelf-filter-layer.is-sheet.is-prepared .shelf-filter-backdrop,
+.shelf-filter-layer.is-sheet.is-prepared .shelf-filter-panel {
+  animation: none;
+  transition: none;
+  will-change: auto;
+  pointer-events: none;
 }
 
 .shelf-filter-grip {
@@ -1259,7 +1321,7 @@
 
 .shelf-status-body {
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding: 4px 10px 12px;
 }
 
@@ -1454,6 +1516,7 @@
   gap: 7px;
   max-height: 24vh;
   overflow-y: auto;
+  overscroll-behavior: none;
 }
 
 .shelf-tag-list button {

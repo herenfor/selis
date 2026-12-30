@@ -22,7 +22,7 @@ import {
 import { imageLayoutPolicy } from "../../render/imageLayoutPolicy";
 import { MEDIA_FRAGMENT, MEDIA_PATH, MEDIA_PLAYER_CSS } from "../../render/mediaMarkup";
 import { buildThemeCss } from "../../render/readerTheme";
-import { chapterAttributeAction, chapterResourceResolver, isChapterImageDependency, isDangerousUri, stripChapterElement } from "../../render/sanitizePolicy";
+import { chapterAttributeAction, chapterResourceResolver, isChapterImageDependency, isDangerousUri, needsAnonymousCrossOrigin, stripChapterElement } from "../../render/sanitizePolicy";
 import { TEXT_MEASURE, type ReaderSettings } from "../../render/settings";
 import {
   compileTextProjection,
@@ -509,6 +509,7 @@ export async function sanitizeChapterAst(
     }
 
     let playbackHref: string | undefined;
+    let anonymousCors = false;
     el.attrs = el.attrs.filter(attr => {
       const name = attrQualifiedName(attr).toLowerCase();
       const action = chapterAttributeAction(tag, name, attr.value);
@@ -521,8 +522,10 @@ export async function sanitizeChapterAst(
       const url = action === "srcset" ? rewriteChapterSrcset(attr.value, resolveResource) : resolveResource(attr.value, action);
       if (!url) return false;
       attr.value = url;
+      if (needsAnonymousCrossOrigin(tag, url, opts.protocolScopePrefix)) anonymousCors = true;
       return true;
     });
+    if (anonymousCors) setP5Attr(el, "crossorigin", "anonymous");
 
     if (playbackHref !== undefined) {
       deferP5PlaybackSource(el, playbackHref, opts.basePath, opts.archiveReferences);

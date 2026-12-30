@@ -15,7 +15,7 @@ import {
   evaluateSpringProgress,
   highRefreshKeyframeCount,
   type SpringConfig,
-} from "../paged-reader/gesturePhysics";
+} from "../../render/gesturePhysics";
 
 export { VelocityTracker };
 

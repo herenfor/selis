@@ -136,10 +136,10 @@ export function useDropdownMorph(
       : Number.NaN;
     const radiusPx = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 12;
 
-    const gen = ++genRef.current;
-    el.dataset.dropdownMorphing = closing ? "closing" : "opening";
-    const bdRect = backdrop.getBoundingClientRect();
-    const boxH = bdRect.height >= 12 ? bdRect.height : rect.height;
+    // All layout reads finish before mutating dataset/style so revealing
+    // .ui-dropdown-backdrop never forces a second synchronous layout flush.
+    // The backdrop insets across the host's hairline border, matching rect.height.
+    const boxH = rect.height;
     const capR = Math.max(4, Math.min(20, radiusPx, Math.floor(boxH / 2) - 2));
     const midTo = Math.max(2, boxH - capR * 2);
     const startH = Math.max(capR * 2 + 4, Math.min(Math.round(boxH * 0.44), 72));
@@ -149,6 +149,8 @@ export function useDropdownMorph(
     const shadowScaleFrom = startH / boxH;
     const origin = openUp ? "bottom center" : "top center";
 
+    const gen = ++genRef.current;
+    el.dataset.dropdownMorphing = closing ? "closing" : "opening";
     backdrop.style.setProperty("--dropdown-cap-r", `${capR}px`);
     capMid.style.height = `${midTo.toFixed(2)}px`;
     capMid.style.transformOrigin = origin;

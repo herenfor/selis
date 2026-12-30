@@ -144,4 +144,8 @@ export const shelfSettings = defineMessages("shelfSettings", {
   "shelfSettings.screenInsets.bottom": { zh: "底部额外间距", max: 12 },
   "shelfSettings.screenInsets.reset": { zh: "重置", max: 8 },
   "shelfSettings.screenInsets.detail": { zh: "在系统安全区适配之外叠加额外留白，书架与阅读界面同时生效，用于避让状态栏、刘海或导航键遮挡。" },
+  "shelfSettings.appearance.shelfStyle": { zh: "书架样式", note: "Settings > Appearance: toggle between physical shelf ledges and a clean minimal gallery.", max: 24 },
+  "shelfSettings.appearance.shelfStyle.ledge": { zh: "书架隔板", note: "Bookshelf style option with subtle physical shelf ledges under each row.", max: 20 },
+  "shelfSettings.appearance.shelfStyle.gallery": { zh: "极简画廊", note: "Bookshelf style option with a clean, ledge-free gallery layout.", max: 24 },
+  "shelfSettings.appearance.shelfStyle.hint": { zh: "切换实体书隔板投影或纯净无隔板陈列", note: "Helper hint under the Bookshelf style segmented control." },
 });

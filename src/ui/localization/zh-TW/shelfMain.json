@@ -67,7 +67,8 @@
   "shelfMain.search.mobile": "搜書名或作者",
   "shelfMain.search.clear": "清除搜尋",
   "shelfMain.search.clear.tip": "清除搜尋內容",
-  "shelfMain.search.quick": "快速搜書名... (按 / 鍵聚焦)",
+  "shelfMain.search.quick": "搜尋書名或作者…",
+  "shelfMain.search.quick.tip": "搜尋書名或作者（按 / 聚焦）",
   "shelfMain.search.quick.label": "快速搜書名",
   "shelfMain.viewToggle": "檢視模式切換",
   "shelfMain.view.grid": "網格檢視",
@@ -75,6 +76,7 @@
   "shelfMain.view.spatial": "空間書架",
   "shelfMain.batch.enter.tip": "開啟批次選擇 (多選刪除/移動/收藏)",
   "shelfMain.batch.enter": "批次選擇",
+  "shelfMain.batch.short": "批次",
   "shelfMain.nav": "書架分類導航與排序",
   "shelfMain.category.choose": "選擇分類與狀態",
   "shelfMain.category.tabs": "閱讀狀態分流",
@@ -245,5 +247,14 @@
   "shelfMain.customShelf.empty": "這個書架還沒有書",
   "shelfMain.customShelf.emptySmart": "沒有符合條件的書籍",
   "shelfMain.dock.shelf": "書架",
-  "shelfMain.dock.shelf.tip": "加入自訂書架"
+  "shelfMain.dock.shelf.tip": "加入自訂書架",
+  "shelfMain.sidebar.toggle": "切換側邊欄",
+  "shelfMain.sidebar.myLibrary": "我的藏書",
+  "shelfMain.sidebar.allBooks": "全部藏書",
+  "shelfMain.sidebar.customShelves": "自訂書架",
+  "shelfMain.sidebar.spaces": "空間",
+  "shelfMain.sidebar.settings": "應用設定",
+  "shelfMain.sidebar.newFolder": "新增資料夾",
+  "shelfMain.sidebar.newShelf": "新增書架",
+  "shelfMain.search.open": "搜尋"
 }

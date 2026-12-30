@@ -24,6 +24,7 @@
   overflow: hidden;
 }
 
+.shelf-stack[data-shelf-bg-media="true"] > .shelf-shell,
 .shelf-stack[data-shelf-bg-media="true"] > .shelf-view,
 .shelf-stack[data-shelf-bg-media="true"] > .shelf-error {
   position: relative;
@@ -36,10 +37,14 @@
   z-index: 0;
 }
 
-/* Match viewport-anchored `.app > .theme-bg-layer` coordinates across desktop's 38px titlebar
-   so handoff after the return animation has 0px vertical shift. */
+/* Match viewport-anchored `.app > .theme-bg-layer` coordinates across desktop's titlebar
+   (38px reader / 40px integrated shelf) so handoff after the return animation has 0px vertical shift. */
 .app:has(> .titlebar:not(.is-mobile-compact)) .shelf-stack[data-shelf-bg-media="true"] > .theme-bg-layer.is-inline {
   top: -38px;
+}
+
+.app:has(> .titlebar-shelf #selis-shelf-titlebar-host:not(:empty)) .shelf-stack[data-shelf-bg-media="true"] > .theme-bg-layer.is-inline {
+  top: -40px;
 }
 
 .theme-bg-preload-img {
@@ -63,32 +68,28 @@
   pointer-events: none;
 }
 
-/* Shelf surface transparency + crisp frosted chrome when a theme background is active. */
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial),
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-content,
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-scroll,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial),
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-content,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-scroll {
+/* Shelf surface transparency + crisp matte chrome when a theme background is active.
+   Include `.selection-mode` because spatial view falls back to grid/list during batch selection. */
+.app[data-shelf-bg-media="true"] .shelf-shell,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-shell,
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode),
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) {
   background: transparent !important;
 }
 
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-head-zen,
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-header,
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-toolbar,
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-mobile-header,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-head-zen,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-zen-header,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-toolbar,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-mobile-header {
-  background: color-mix(in srgb, var(--bg) 74%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .titlebar-shelf,
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
+  background: color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg) 84%, transparent));
+}
+
+.app[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .shelf-sidebar:not(.is-drawer),
+.shelf-stack[data-shelf-bg-media="true"]:not(:has(.spatial-viewport)) .shelf-sidebar:not(.is-drawer) {
+  background: color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg) 86%, transparent));
 }
 
 /* Grid mode card info backdrop: user-tunable 0–100% opacity (#78). */
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-card-info,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-card-info {
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-card-info,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-card-info {
   background: color-mix(in srgb, var(--bg) var(--shelf-bg-grid-opacity, 72%), transparent);
   backdrop-filter: blur(var(--shelf-bg-grid-blur, 8px));
   -webkit-backdrop-filter: blur(var(--shelf-bg-grid-blur, 8px));
@@ -97,42 +98,38 @@
 }
 
 /* List mode table backdrop: user-tunable 0–100% opacity (#78). */
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-view,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-view {
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-view,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-view {
   background: color-mix(in srgb, var(--shelf-card-bg) var(--shelf-bg-list-opacity, 72%), transparent);
   backdrop-filter: blur(var(--shelf-bg-list-blur, 8px));
   -webkit-backdrop-filter: blur(var(--shelf-bg-list-blur, 8px));
 }
 
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table th,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table th {
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table th,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table th {
   background: color-mix(in srgb, var(--shelf-card-bg) var(--shelf-bg-list-opacity, 72%), transparent);
 }
 
 @media (hover: hover) {
-  .app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial):not([data-input="touch"]) .shelf-table-row:hover,
-  .shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial):not([data-input="touch"]) .shelf-table-row:hover {
+  .app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode):not([data-input="touch"]) .shelf-table-row:hover,
+  .shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode):not([data-input="touch"]) .shelf-table-row:hover {
     background: color-mix(in srgb, var(--fg) 5%, color-mix(in srgb, var(--shelf-card-bg) var(--shelf-bg-list-opacity, 72%), transparent));
   }
 }
 
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-row.selected,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-row.selected {
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-row.selected,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-row.selected {
   background: color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, var(--shelf-card-bg) var(--shelf-bg-list-opacity, 72%), transparent));
 }
 
-.app[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-row.folder-row.is-drop-target,
-.shelf-stack[data-shelf-bg-media="true"] .shelf-view:not(.view-spatial) .shelf-table-row.folder-row.is-drop-target {
+.app[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-row.folder-row.is-drop-target,
+.shelf-stack[data-shelf-bg-media="true"] .shelf-view:where(:not(.view-spatial), .selection-mode) .shelf-table-row.folder-row.is-drop-target {
   background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--shelf-card-bg) var(--shelf-bg-list-opacity, 72%), transparent));
 }
 
 /* Reader stage transparency when a custom theme background applies to reading. */
 .app[data-reader-bg-media="true"] .reader,
-.app[data-reader-bg-media="true"] .reader-stage,
-.app[data-reader-bg-media="true"] .reader-presentation-host,
-.app[data-reader-bg-media="true"] .reader-tab-slot,
-.app[data-reader-bg-media="true"] .continuous-reader,
-.app[data-reader-bg-media="true"] .continuous-reader-scroller {
+.app[data-reader-bg-media="true"] .reader-presentation-host {
   background: transparent !important;
 }
 

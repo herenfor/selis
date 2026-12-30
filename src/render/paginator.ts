@@ -1,6 +1,7 @@
 import { effectivePageProgression } from "./settings";
 import { canInsertLeadingColumn, canRetainLeadingColumn, chapterLeafLayout, LeadingColumnGap } from "./chapterFill";
 import type { ChapterLeafLayout } from "./chapterFill";
+import type { PageCompanion } from "./chapterJoin";
 import { axisClientRect as resolveAxisClientRect, axisContentOrigin as resolveAxisContentOrigin, contentClientOrigin as resolveContentClientOrigin, pageAxisSign, pageContentX, readPageScroll, setPagedFlowDirection } from "./pagedDirection";
 import type { PageProgression } from "./pagedDirection";
 import { createPercentageSpacingSession } from "./percentageSpacing";
@@ -14,13 +15,15 @@ import type { PageMotionSession } from "./pageMotion";
 import type { Direction as MotionDirection } from "./pageMotion";
 import { TransformPageMotion, type MotionCompanion, type PageMotionSurfaceDriver } from "./transformPageMotion";
 import type { MotionWindowIdleLease } from "./motionWindowIdleLease";
+import type { ChapterSeamCurlSheet } from "./curlPageMotion";
+import type { CurlPageSource } from "./readerViewportSnapshot";
 import { visibleSnapColumnSampleX } from "./nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "./nativeSnapPosition";
 import type { FootnoteInfo } from "./footnotes";
 import type { ResourceServer } from "./resources";
 import { OwnedStylesheetUrls } from "./stylesheetCache";
 import { TEXT_MEASURE } from "./settings";
-import type { ReaderSettings, Theme } from "./settings";
+import type { OverlayMotion, ReaderSettings, Theme } from "./settings";
 import { VisibilityGate } from "./displayGate";
 import { PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
 import type { TtsChapterTextMap } from "./ttsChapterMap";
@@ -110,6 +113,7 @@ import {
   disposePageMotion,
   endMotionContact,
   endNativeSnapGesture,
+  getCurlSource,
   haltPageMotion,
   handleNativeSnapScroll,
   isPageMotionAvailable,
@@ -124,15 +128,19 @@ import {
   prepareMotion,
   readVisualPosition,
   restoreCompositedPagedScroll,
-  setCoverPaging,
+  setHasPhotoBackground,
   setMotionCompanions,
   setMotionWindowForeground,
-  setNativeSnapPaging,
+  setSnapshotBlocked,
+  setTurnMotion,
+  takeChapterSeamSheet,
   takeOverNativePaging,
   visualOffset,
   type ActivePageMotionEntry,
   type NativeSnapAndMotionHost,
+  type TurnMotionMode,
 } from "./paginator/nativeSnapAndMotion";
+export type { TurnMotionMode };
 import {
   applyPaginatorNoteHighlights,
   applyPaginatorPendingPreciseNavigation,
@@ -215,6 +223,8 @@ function ensurePagedScrollGuard(host: object): PagedScrollGuard {
   const slot = host as { scrollGuardState?: PagedScrollGuard };
   return (slot.scrollGuardState ??= new PagedScrollGuard());
 }
+
+let nextCurlSourceId = 0;
 
 export class ChapterPaginator {
   private blobUrl?: string;
@@ -517,8 +527,10 @@ export class ChapterPaginator {
    * 不支持时触摸退回原生吸附，桌面继续使用原有数值动画。
    */
   protected slideMotionWanted = false;
-  /** 覆盖翻页：正文 iframe 内的 View Transition 快照，不走合成窗口。 */
-  protected coverMotionWanted = false;
+  /** 叠层翻页不扩展正文滚动窗口。 */
+  protected overlayMotion: OverlayMotion | null = null;
+  protected snapshotBlocked = false;
+  protected hasPhotoBackground = false;
   protected motionWindowForeground = false;
   /** 当前布局的运动会话；布局/章节/视口改变时销毁。 */
   private pageMotion: {
@@ -540,7 +552,7 @@ export class ChapterPaginator {
   /** A13-2：本章只是拼接屏上露出半页的另一章时，书内链接一律交给宿主（不在本 iframe 里跳）。 */
   protected routeLinksToHost = false;
   /** A13-2：随本章内容移动的另一章 iframe（宿主在章边拼接屏附近设置）。 */
-  private motionCompanions: readonly { element: HTMLElement; page: number }[] = [];
+  private motionCompanions: readonly PageCompanion[] = [];
   /** P0-02：后台预载/预备层的空闲门控；前台可见章为 null。 */
   private backgroundIdleGate: InteractionIdleGate | null = null;
   private backgroundHandoff = false;
@@ -596,6 +608,10 @@ export class ChapterPaginator {
   private isProjectingScroll = false;
   /** 主题原位更新控制器：管理当前加载文档的纯主题颜色与深色对比度修补生命周期。 */
   private themeController: ReaderThemeController | null = null;
+  /** Persistent Curl document identity & paint revision surviving motion-driver disposal. */
+  protected curlSourceId = 0;
+  protected curlPaintRevision = 0;
+  private curlRevisionAbort: AbortController | null = null;
 
   private iframe: HTMLIFrameElement;
   private server: ResourceServer;
@@ -824,12 +840,16 @@ export class ChapterPaginator {
     restoreCompositedPagedScroll(this as unknown as NativeSnapAndMotionHost, discardDocument);
   }
 
-  setNativeSnapPaging(enabled: boolean): void {
-    setNativeSnapPaging(this as unknown as NativeSnapAndMotionHost, enabled);
+  setTurnMotion(mode: TurnMotionMode): void {
+    setTurnMotion(this as unknown as NativeSnapAndMotionHost, mode);
   }
 
-  setCoverPaging(enabled: boolean): void {
-    setCoverPaging(this as unknown as NativeSnapAndMotionHost, enabled);
+  setSnapshotBlocked(blocked: boolean): void {
+    setSnapshotBlocked(this as unknown as NativeSnapAndMotionHost, blocked);
+  }
+
+  setHasPhotoBackground(active: boolean): void {
+    setHasPhotoBackground(this as unknown as NativeSnapAndMotionHost, active);
   }
 
   setMotionWindowForeground(foreground: boolean): void {
@@ -935,6 +955,26 @@ export class ChapterPaginator {
     motionDrag(this as unknown as NativeSnapAndMotionHost, ticket, dx);
   }
 
+  setPointerHint(anchorYNorm: number, currentYNorm: number): void {
+    this.pageMotion?.driver.setPointerHint?.(anchorYNorm, currentYNorm);
+  }
+
+  invalidateSnapshot(): void {
+    this.curlPaintRevision++;
+    this.pageMotion?.driver.invalidateSnapshot?.();
+  }
+
+  getCurlSource(pageIndex?: number): CurlPageSource | null {
+    return getCurlSource(this as unknown as NativeSnapAndMotionHost, pageIndex);
+  }
+
+  takeChapterSeamSheet(
+    source?: CurlPageSource,
+    options?: { readonly cacheOnly?: boolean },
+  ): ChapterSeamCurlSheet | null {
+    return takeChapterSeamSheet(this as unknown as NativeSnapAndMotionHost, source, options);
+  }
+
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {
     return motionRelease(this as unknown as NativeSnapAndMotionHost, ticket, direction, velocity);
   }
@@ -947,7 +987,7 @@ export class ChapterPaginator {
     endMotionContact(this as unknown as NativeSnapAndMotionHost);
   }
 
-  setMotionCompanions(companions: readonly { element: HTMLElement; page: number }[]): void {
+  setMotionCompanions(companions: readonly PageCompanion[]): void {
     setMotionCompanions(this as unknown as NativeSnapAndMotionHost, companions);
   }
 
@@ -1376,6 +1416,25 @@ export class ChapterPaginator {
         return;
       }
       this.viewer = viewer;
+      this.curlRevisionAbort?.abort();
+      this.curlSourceId = ++nextCurlSourceId;
+      this.curlPaintRevision = 0;
+      const revAbort = this.curlRevisionAbort = new AbortController();
+      const bumpOnResource = (event: Event) => {
+        if (!(event.target as Element)?.closest?.("[data-reader-flip-layer], [data-reader-cover-layer]")) {
+          this.curlPaintRevision++;
+        }
+      };
+      const bumpRev = () => { this.curlPaintRevision++; };
+      const onFontLoaded = () => {
+        this.curlPaintRevision++;
+        this.pageMotion?.driver.invalidateSnapshot?.();
+      };
+      doc.addEventListener?.("load", bumpOnResource, { signal: revAbort.signal, capture: true });
+      doc.addEventListener?.("error", bumpOnResource, { signal: revAbort.signal, capture: true });
+      doc.fonts?.addEventListener?.("loading", bumpRev, { signal: revAbort.signal });
+      doc.fonts?.addEventListener?.("loadingdone", onFontLoaded, { signal: revAbort.signal });
+      doc.fonts?.addEventListener?.("loadingerror", bumpRev, { signal: revAbort.signal });
       this.mediaPlayback = installChapterMediaPlayback(doc, this.server, {
         text: this.mediaText,
         onMetadata: () => this.scheduleReflow(),
@@ -1385,6 +1444,11 @@ export class ChapterPaginator {
       if (this.pagedSwipe && !this.scrollMode) {
         this.pagedSwipeCleanup?.();
         this.pagedSwipeCleanup = installPagedSwipe(doc, {
+          mouseEdges: () => this.overlayMotion === "flip" || this.overlayMotion === "curl",
+          onPointerHint: (anchor, current) => {
+            if (this.pagedSwipe?.onPointerHint) this.pagedSwipe.onPointerHint(anchor, current);
+            else this.setPointerHint(anchor, current);
+          },
           onNext: () => this.pagedSwipe?.onNext(),
           onPrev: () => this.pagedSwipe?.onPrev(),
           shouldIgnore: (event) => this.pagedSwipe?.shouldIgnore(event) ?? true,
@@ -6532,10 +6596,14 @@ export class ChapterPaginator {
   }
 
   updateTheme(theme: Theme): boolean {
-    return updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
+    const changed = this.settings.theme !== theme;
+    const updated = updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
+    if (changed && updated) this.invalidateSnapshot();
+    return updated;
   }
 
   updateSettingsInPlace(settings: ReaderSettings, anchor?: string): Promise<boolean> {
+    this.invalidateSnapshot();
     return updatePaginatorSettingsInPlace(this as unknown as SettingsAndDiagnosticsHost, settings, anchor);
   }
 
@@ -6811,6 +6879,9 @@ export class ChapterPaginator {
     this.spreadLayout = null;
     this.spreadGeometry = null;
     this.spreadArea = null;
+    this.curlRevisionAbort?.abort();
+    this.curlRevisionAbort = null;
+    this.curlPaintRevision++;
     this.contentDoc = null;
     this.viewer = null;
     this.textIndex = null;

@@ -62,7 +62,7 @@ function state(
   books: Array<[string, BookOrganization]> = [],
 ): LibraryOrganization {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     folders: Object.fromEntries(folders),
     books: Object.fromEntries(books),
   };
@@ -426,7 +426,7 @@ describe("nested folder projection and local placement", () => {
       folders: { [F1]: { name: { value: "旧夹", stamp: stamp(1, DEVICE_A) } } },
       books: {},
     });
-    expect(legacy.schemaVersion).toBe(3);
+    expect(legacy.schemaVersion).toBe(4);
     expect(legacy.folders[F1].parentId).toBeUndefined();
     expect(effectiveFolderParent(legacy, F1)).toBeNull();
     expect(effectiveFolderDepth(legacy, F1)).toBe(1);
@@ -617,7 +617,7 @@ describe("nested folder projection and local placement", () => {
     const ab = mergeOrganization(a.state, b.state);
     const ba = mergeOrganization(b.state, a.state);
     expect(ab).toEqual(ba);
-    expect(ab.schemaVersion).toBe(3);
+    expect(ab.schemaVersion).toBe(4);
     expect(ab.shelves?.[shelfA]?.name.value).toBe("轻小说");
     expect(ab.shelves?.[shelfA]?.books?.[HASH_H1]?.value).toBe(true);
     expect(ab.shelves?.[shelfA]?.books?.[HASH_H2]?.value).toBe(true);

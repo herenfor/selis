@@ -73,8 +73,13 @@ function isShelfLevelAnimating(container: HTMLElement, anchor: Element | null): 
   return hasActiveTransform(container, levelPage);
 }
 
+function isSidebarAnimating(container: HTMLElement): boolean {
+  return Boolean(typeof container.closest === "function" && container.closest('[data-sidebar-animating="true"]'));
+}
+
 /** 读取书籍 grid 的真实列数/行步长，以及书籍占位容器的稳定内容起点。 */
 export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  if (isSidebarAnimating(container)) return null;
   const anchor = container.querySelector<HTMLElement>(".shelf-book-prefix");
   if (!anchor) return null;
   if (isShelfLevelAnimating(container, anchor)) return null;
@@ -112,6 +117,7 @@ export function measureShelfGridGeometry(container: HTMLElement): ShelfGridGeome
  * 虚拟 topPadding 高度，所以虚拟化后重测不会累计偏移。
  */
 export function measureShelfListGeometry(container: HTMLElement): ShelfGridGeometry | null {
+  if (isSidebarAnimating(container)) return null;
   const start = container.querySelector<HTMLElement>(".shelf-table-book-start");
   if (!start) return null;
   if (isShelfLevelAnimating(container, start)) return null;
@@ -161,6 +167,98 @@ export function computeShelfVirtualRowRange(
   return { firstRow, endRow, totalRows, isVirtual: true };
 }
 
+export interface ShelfColumnAnchor {
+  readonly itemIndex: number;
+  readonly rowFrac: number;
+}
+
+export interface AnchoredScrollResult {
+  readonly scrollTop: number;
+  readonly anchor: ShelfColumnAnchor;
+}
+
+/**
+ * 纯函数：当深滚状态（`firstRow > 0 && scrollTop > 0`）或已持有连续列变锚点时，
+ * 网格列数变化下计算保持首可见书卡索引与行内偏移锚定不漂移的新 `scrollTop`。
+ * 行步长不变时等价于 `scrollTop + (newVisibleRow - prevVisibleRow) * rowStep`。
+ */
+export function computeAnchoredScroll(
+  prevGeom: ShelfGridGeometry,
+  nextGeom: ShelfGridGeometry,
+  totalCount: number,
+  threshold: number,
+  scrollTop: number,
+  viewportHeight: number,
+  retainedAnchor?: ShelfColumnAnchor | null,
+): AnchoredScrollResult | null {
+  if (
+    totalCount < threshold ||
+    prevGeom.columns === nextGeom.columns ||
+    prevGeom.columns <= 1 ||
+    nextGeom.columns <= 1
+  ) {
+    return null;
+  }
+
+  let anchor: ShelfColumnAnchor;
+  if (retainedAnchor) {
+    anchor = {
+      itemIndex: Math.max(0, Math.min(totalCount - 1, retainedAnchor.itemIndex)),
+      rowFrac: Math.max(0, Math.min(1, retainedAnchor.rowFrac)),
+    };
+  } else {
+    if (scrollTop <= 0) return null;
+    const prevRange = computeShelfVirtualRowRange(totalCount, threshold, prevGeom, scrollTop, viewportHeight);
+    if (!prevRange.isVirtual || prevRange.firstRow <= 0) return null;
+
+    const prevTotalRows = Math.ceil(totalCount / prevGeom.columns);
+    const prevRelativeTop = Math.min(
+      Math.max(0, scrollTop - prevGeom.contentTop),
+      Math.max(0, prevTotalRows * prevGeom.rowStep - viewportHeight),
+    );
+    const prevVisibleRow = Math.floor(prevRelativeTop / prevGeom.rowStep);
+    const prevRowFrac = (prevRelativeTop - prevVisibleRow * prevGeom.rowStep) / prevGeom.rowStep;
+    anchor = {
+      itemIndex: Math.min(totalCount - 1, prevVisibleRow * prevGeom.columns),
+      rowFrac: prevRowFrac,
+    };
+  }
+
+  const nextVisibleRow = Math.floor(anchor.itemIndex / nextGeom.columns);
+  const nextTotalRows = Math.ceil(totalCount / nextGeom.columns);
+  const maxNextRelativeTop = Math.max(0, nextTotalRows * nextGeom.rowStep - viewportHeight);
+  const nextRelativeTop = Math.max(
+    0,
+    Math.min(maxNextRelativeTop, (nextVisibleRow + anchor.rowFrac) * nextGeom.rowStep),
+  );
+  return {
+    scrollTop: Math.max(0, nextGeom.contentTop + nextRelativeTop),
+    anchor,
+  };
+}
+
+export function computeAnchoredScrollTop(
+  prevGeom: ShelfGridGeometry,
+  nextGeom: ShelfGridGeometry,
+  totalCount: number,
+  threshold: number,
+  scrollTop: number,
+  viewportHeight: number,
+  retainedAnchor?: ShelfColumnAnchor | null,
+): number | null {
+  return (
+    computeAnchoredScroll(
+      prevGeom,
+      nextGeom,
+      totalCount,
+      threshold,
+      scrollTop,
+      viewportHeight,
+      retainedAnchor,
+    )?.scrollTop ?? null
+  );
+}
+
 /**
  * The shelf unmounts while a book is open. Its last position, with the
  * geometry it was measured against, lets it come back where it was: the
@@ -186,7 +284,7 @@ export function useShelfVirtualizer(
   folderCount = 0,
   threshold = 40,
   scopeKey = "",
-): VirtualizerResult & { gridGeometry: ShelfGridGeometry | null; remeasure: () => void } {
+): VirtualizerResult & { gridGeometry: ShelfGridGeometry | null; remeasure: () => void; syncForColumnChange: () => boolean } {
   const restoreKey = `${scopeKey}|${viewMode}|${density}|${folderCount}|${totalCount}`;
   const [restored] = useState(() => (lastShelfScroll?.key === restoreKey ? lastShelfScroll : null));
   const [scrollState, setScrollState] = useState(() =>
@@ -205,6 +303,9 @@ export function useShelfVirtualizer(
   );
   const observedAnchorRef = useRef<Element | null>(null);
   const scheduleLayoutMeasureRef = useRef<(() => void) | null>(null);
+  const syncForColumnChangeRef = useRef<() => boolean>(() => false);
+  const pendingAnchoredScrollTopRef = useRef<number | null>(null);
+  const columnAnchorRef = useRef<{ anchor: ShelfColumnAnchor; expectedScrollTop: number } | null>(null);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
@@ -273,6 +374,40 @@ export function useShelfVirtualizer(
       );
     };
 
+    const anchorForColumnChange = (
+      prevGeom: ShelfGridGeometry,
+      nextGeom: ShelfGridGeometry,
+      scrollTop: number,
+      viewportHeight: number,
+    ): number | null => {
+      const current = columnAnchorRef.current;
+      const retained =
+        current && Math.abs(scrollTop - current.expectedScrollTop) <= 1
+          ? current.anchor
+          : null;
+      if (!retained) columnAnchorRef.current = null;
+      const result = computeAnchoredScroll(
+        prevGeom,
+        nextGeom,
+        totalCount,
+        threshold,
+        scrollTop,
+        viewportHeight,
+        retained,
+      );
+      if (!result) {
+        columnAnchorRef.current = null;
+        return null;
+      }
+      columnAnchorRef.current = {
+        anchor: result.anchor,
+        expectedScrollTop: result.scrollTop,
+      };
+      pendingAnchoredScrollTopRef.current = result.scrollTop;
+      container.scrollTop = result.scrollTop;
+      return result.scrollTop;
+    };
+
     // 仅在容器/子项尺寸变化、缩放变化或节点替换时重测几何；绝不在普通滚动帧内触发。
     const scheduleLayoutMeasure = () => {
       if (layoutFrame !== null) return;
@@ -291,32 +426,71 @@ export function useShelfVirtualizer(
         observed = targets;
         observedAnchorRef.current = container.querySelector(anchorSelector);
 
+        const prevGeom = geometryRef.current;
         const next = measureGeometry(container);
-        // 若当前因层级切换动效正在变换而跳过测量，保留既有有效几何直至动画结束触发 remeasure()。
-        const effective = next ?? (isShelfLevelAnimating(container, observedAnchorRef.current) ? geometryRef.current : null);
+        // 若当前因层级切换或侧边栏折叠动效正在变换而跳过测量，保留既有有效几何直至动画结束触发 remeasure()。
+        const skipActive = isSidebarAnimating(container) || isShelfLevelAnimating(container, observedAnchorRef.current);
+        const effective = next ?? (skipActive ? prevGeom : null);
+
+        const viewportHeight = container.clientHeight || 800;
+        let scrollTop = container.scrollTop;
+        let anchored = false;
+        if (prevGeom && effective && prevGeom.columns !== effective.columns) {
+          const anchoredTop = anchorForColumnChange(prevGeom, effective, scrollTop, viewportHeight);
+          if (anchoredTop !== null) {
+            scrollTop = anchoredTop;
+            anchored = true;
+          }
+        }
+
         geometryRef.current = effective;
         setGridGeometry((previous) => (effective && previous && sameShelfGridGeometry(previous, effective) ? previous : effective));
 
-        const scrollTop = container.scrollTop;
-        const viewportHeight = container.clientHeight || 800;
         const viewportChanged = viewportHeight !== viewportHeightRef.current;
-        commitScrollWindowIfNeeded(scrollTop, viewportHeight, effective, viewportChanged);
+        commitScrollWindowIfNeeded(scrollTop, viewportHeight, effective, viewportChanged || anchored);
       });
     };
 
     // 滚动快路径：零 getComputedStyle、零 getBoundingClientRect、零 querySelector；
     // 仅在可见行区间 [firstRow, endRow] 变化时才向 React 提交状态。
+    const clearColumnAnchorIfUserScrolled = (scrollTop: number) => {
+      const current = columnAnchorRef.current;
+      if (
+        current &&
+        pendingAnchoredScrollTopRef.current === null &&
+        Math.abs(scrollTop - current.expectedScrollTop) > 1
+      ) {
+        columnAnchorRef.current = null;
+      }
+    };
     const handleScroll = () => {
+      clearColumnAnchorIfUserScrolled(container.scrollTop);
       if (scrollFrame !== null) return;
       scrollFrame = requestFrame(() => {
         scrollFrame = null;
         const scrollTop = container.scrollTop;
+        clearColumnAnchorIfUserScrolled(scrollTop);
         const viewportHeight = viewportHeightRef.current || container.clientHeight || 800;
         commitScrollWindowIfNeeded(scrollTop, viewportHeight, geometryRef.current, false);
       });
     };
 
     scheduleLayoutMeasureRef.current = scheduleLayoutMeasure;
+    syncForColumnChangeRef.current = () => {
+      if (totalCount < threshold) return false;
+      const prevGeom = geometryRef.current;
+      if (!prevGeom || prevGeom.columns <= 1) return false;
+      const scrollTop = container.scrollTop;
+      const viewportHeight = container.clientHeight || viewportHeightRef.current || 800;
+      const next = measureGeometry(container);
+      if (!next || next.columns === prevGeom.columns) return false;
+      const anchoredTop = anchorForColumnChange(prevGeom, next, scrollTop, viewportHeight);
+      if (anchoredTop === null) return false;
+      geometryRef.current = next;
+      setGridGeometry(next);
+      commitScrollWindowIfNeeded(anchoredTop, viewportHeight, next, true);
+      return true;
+    };
     scheduleLayoutMeasure();
 
     const scaleOwner = container.closest(".app");
@@ -329,6 +503,9 @@ export function useShelfVirtualizer(
 
     return () => {
       scheduleLayoutMeasureRef.current = null;
+      syncForColumnChangeRef.current = () => false;
+      columnAnchorRef.current = null;
+      pendingAnchoredScrollTopRef.current = null;
       if (layoutFrame !== null) cancelFrame(layoutFrame);
       if (scrollFrame !== null) cancelFrame(scrollFrame);
       observer?.disconnect();
@@ -339,9 +516,22 @@ export function useShelfVirtualizer(
   }, [containerRef, density, folderCount, viewMode, totalCount, threshold, restoreKey]);
 
   // 仅当 React 替换了书籍锚点节点（例如 loading -> ready 重建 DOM，条目数却未变）时重新绑定观察与测量，
-  // 普通重渲染时锚点未变，直接 O(1) 短路，不再每渲染必约一帧测量。
+  // 普通重渲染时锚点未变，直接 O(1) 短路，不再每渲染必约一帧测量；同时补齐列数锚定后的 scrollTop 落位。
   useLayoutEffect(() => {
     const container = containerRef.current;
+    const pendingTop = pendingAnchoredScrollTopRef.current;
+    if (container && pendingTop !== null) {
+      pendingAnchoredScrollTopRef.current = null;
+      if (Math.abs(container.scrollTop - pendingTop) > 0.5) {
+        container.scrollTop = pendingTop;
+      }
+      if (columnAnchorRef.current) {
+        columnAnchorRef.current = {
+          ...columnAnchorRef.current,
+          expectedScrollTop: container.scrollTop,
+        };
+      }
+    }
     if (!container || !totalCount) return;
     const anchor = container.querySelector(viewMode === "grid" ? ".shelf-book-prefix" : ".shelf-table-book-start");
     if (anchor !== observedAnchorRef.current) {
@@ -353,6 +543,8 @@ export function useShelfVirtualizer(
   const remeasure = useCallback(() => {
     scheduleLayoutMeasureRef.current?.();
   }, []);
+
+  const syncForColumnChange = useCallback(() => syncForColumnChangeRef.current(), []);
 
   return useMemo(() => {
     const geometry = gridGeometry;
@@ -367,6 +559,7 @@ export function useShelfVirtualizer(
         isVirtual: false,
         gridGeometry: geometry,
         remeasure,
+        syncForColumnChange,
       };
     }
 
@@ -382,6 +575,7 @@ export function useShelfVirtualizer(
         isVirtual: true,
         gridGeometry: null,
         remeasure,
+        syncForColumnChange,
       };
     }
 
@@ -404,6 +598,7 @@ export function useShelfVirtualizer(
       isVirtual: true,
       gridGeometry: geometry,
       remeasure,
+      syncForColumnChange,
     };
-  }, [totalCount, threshold, scrollState, gridGeometry, remeasure]);
+  }, [totalCount, threshold, scrollState, gridGeometry, remeasure, syncForColumnChange]);
 }

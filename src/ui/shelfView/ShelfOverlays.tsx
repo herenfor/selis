@@ -3,7 +3,8 @@ import type { BookReviewValue } from "../../core/bookReview/types";
 import { BookReviewDialog } from "../../features/book-review/BookReviewDialog";
 import { ReviewShareOverlay } from "../../features/book-review/ReviewShareOverlay";
 import { requestCloudBookDownload } from "../cloudSync/cloudBookDownloadStore";
-import { effectiveFolderId, generateFolderId, type ShelfScope } from "../libraryOrganization";
+import { effectiveFolderId, generateFolderId, organizationForCustomShelf, type ShelfScope } from "../libraryOrganization";
+import { shelfFolderIndex } from "../shelfFolderTree";
 import { useUiText } from "../localization/UiLanguageProvider";
 import { useMenuClose } from "../menuMotion";
 import { totalReadingSecondsForBook } from "../readingLetter/readingLogStore";
@@ -23,7 +24,7 @@ import type { ShelfSelection } from "./useShelfSelection";
 
 // Resolve ids against live data: a sync may remove a book or folder while a dialog is open.
 export type ShelfDialog =
-  | { kind: "create"; parentId: string | null; mergeIds?: string[] }
+  | { kind: "create"; parentId: string | null; mergeIds?: string[]; shelfId?: string | null }
   | { kind: "rename" | "dissolve" | "moveFolder" | "addBooks"; folderId: string }
   | { kind: "info" | "missing" | "review"; id: string }
   | { kind: "reviewShare"; id: string; review: BookReviewValue }
@@ -54,10 +55,18 @@ interface OverlayProps {
 
 export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialog, setScope, provider }: OverlayProps) {
   const { t } = useUiText();
-  const { entriesById, folderIndex, folderSubtreeBooksMap, activeFolders, organization, currentFolder } = data;
+  const { entriesById, folderIndex, folderSubtreeBooksMap, activeFolders, organization, effectiveOrganization, currentFolder } = data;
   const { busy, onApplyOrganization, onRefreshBookMetadata } = shelf;
-  const { customShelfDialog, setCustomShelfDialog } = custom;
+  const { customShelfDialog, setCustomShelfDialog, activeCustomShelf, activeCustomShelfId } = custom;
   const { selectionMode, exitSelection, batchDissolvingFolders, setBatchDissolvingFolders } = selection;
+  const targetShelfId = dialog?.kind === "create" && dialog.shelfId !== undefined
+    ? dialog.shelfId
+    : activeCustomShelfId ?? null;
+  const createFolderIndex = useMemo(() => {
+    if (targetShelfId === (activeCustomShelfId ?? null)) return folderIndex;
+    const org = targetShelfId ? organizationForCustomShelf(organization, targetShelfId) : organization;
+    return shelfFolderIndex(org);
+  }, [targetShelfId, activeCustomShelfId, folderIndex, organization]);
   const close = useCallback(() => setDialog(null), [setDialog]);
   const folder = dialog && "folderId" in dialog ? folderIndex.byId.get(dialog.folderId) : undefined;
   const entry = dialog && "id" in dialog ? entriesById.get(dialog.id) : undefined;
@@ -79,16 +88,25 @@ export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialo
   useDismissLayer(deleting, requestClose);
   useDismissLayer(dialog?.kind === "missing", close);
 
-  async function createFolder(name: string, parentId: string | null) {
+  async function createFolder(name: string, parentId: string | null, shelfIdOverride?: string | null) {
     const folderId = generateFolderId();
-    await onApplyOrganization?.({ type: "createFolder", folderId, name, parentId });
+    const resolvedShelfId = shelfIdOverride !== undefined ? shelfIdOverride : activeCustomShelfId;
+    await onApplyOrganization?.({
+      type: "createFolder",
+      ...(resolvedShelfId ? { shelfId: resolvedShelfId } : {}),
+      folderId,
+      name,
+      parentId,
+    });
     return folderId;
   }
   const moving = dialog?.kind === "move" || dialog?.kind === "moveFolder";
   const destinations = useMemo(() => moving ? activeFolders.map(f => ({
     ...f, count: folderSubtreeBooksMap.get(f.id)?.length ?? 0,
   })) : [], [moving, activeFolders, folderSubtreeBooksMap]);
-  const siblingNames = (parentId: string | null) => (folderIndex.childrenByParent.get(parentId) ?? []).map(f => f.name);
+  const siblingNames = (parentId: string | null, index = folderIndex) => (index.childrenByParent.get(parentId) ?? []).map(f => f.name);
+  const shelfIdPatch = activeCustomShelfId ? { shelfId: activeCustomShelfId } : {};
+  const addBooksEntries = custom.customShelfBooks ?? shelf.entries;
 
   async function confirmDelete(deleteSourceFiles: boolean) {
     const ids = books.map(b => b.id);
@@ -99,7 +117,7 @@ export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialo
     if (folderIds.length && onApplyOrganization) {
       setBatchDissolvingFolders(true);
       try {
-        for (const folderId of folderIds) await onApplyOrganization({ type: "deleteFolder", folderId });
+        for (const folderId of folderIds) await onApplyOrganization({ type: "deleteFolder", ...shelfIdPatch, folderId });
       } catch {
         return; // App reports the failure. Leave the selection available for retry.
       } finally {
@@ -111,26 +129,33 @@ export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialo
 
   return <>
     {dialog?.kind === "create" && !gone && <ShelfCreateFolderDialog
-      existingNames={siblingNames(dialog.parentId)} busy={busy}
+      existingNames={siblingNames(dialog.parentId, createFolderIndex)} busy={busy}
       subtitle={books.length >= 2 ? t("shelfMain.merge", { first: books[0].title, second: books[1].title }) : undefined}
       onCancel={close}
       onCreate={async name => {
-        const folderId = await createFolder(name, dialog.parentId);
-        if (books.length) await onApplyOrganization?.({ type: "moveBooks", folderId, contentHashes: books.map(b => b.contentHash ?? b.id) });
+        const folderId = await createFolder(name, dialog.parentId, targetShelfId);
+        if (books.length) {
+          await onApplyOrganization?.({
+            type: "moveBooks",
+            ...(targetShelfId ? { shelfId: targetShelfId } : {}),
+            folderId,
+            contentHashes: books.map(b => b.contentHash ?? b.id),
+          });
+        }
         close();
       }}
     />}
     {dialog?.kind === "rename" && folder && <ShelfRenameDialog
       folderId={folder.id} currentName={folder.name} existingNames={siblingNames(folder.parentId)} busy={busy}
       onCancel={close} onRename={async (folderId, name) => {
-        await onApplyOrganization?.({ type: "renameFolder", folderId, name });
+        await onApplyOrganization?.({ type: "renameFolder", ...shelfIdPatch, folderId, name });
         close();
       }}
     />}
     {dialog?.kind === "dissolve" && folder && <ShelfDissolveDialog
       folderId={folder.id} folderName={folder.name} busy={busy} onCancel={close}
       onDissolve={async folderId => {
-        await onApplyOrganization?.({ type: "deleteFolder", folderId });
+        await onApplyOrganization?.({ type: "deleteFolder", ...shelfIdPatch, folderId });
         close();
         if (currentFolder?.id === folderId) setScope({ type: "root" });
       }}
@@ -171,19 +196,21 @@ export function ShelfOverlays({ shelf, data, custom, selection, dialog, setDialo
     />}
     {moving && !gone && <ShelfMoveDialog
       kind={folder ? "folder" : "book"} folder={folder} targets={folder ? undefined : books}
-      organization={organization} currentFolderId={folder ? folder.parentId : sharedFolder(books, organization)}
-      folders={destinations} busy={busy} onCancel={close} onCreateFolder={createFolder}
+      organization={effectiveOrganization}
+      rootLabel={activeCustomShelf?.name}
+      currentFolderId={folder ? folder.parentId : sharedFolder(books, effectiveOrganization)}
+      folders={destinations} busy={busy} onCancel={close} onCreateFolder={(name, parentId) => createFolder(name, parentId, activeCustomShelfId)}
       onMove={async id => {
-        if (folder) await onApplyOrganization?.({ type: "moveFolder", folderId: folder.id, parentId: id });
-        else await onApplyOrganization?.({ type: "moveBooks", folderId: id, contentHashes: books.map(e => e.contentHash ?? e.id) });
+        if (folder) await onApplyOrganization?.({ type: "moveFolder", ...shelfIdPatch, folderId: folder.id, parentId: id });
+        else await onApplyOrganization?.({ type: "moveBooks", ...shelfIdPatch, folderId: id, contentHashes: books.map(e => e.contentHash ?? e.id) });
         close();
         if (!folder && selectionMode) exitSelection();
       }}
     />}
     {dialog?.kind === "addBooks" && folder && <ShelfFolderAddBooksDialog
-      folder={folder} entries={shelf.entries} organization={organization} busy={busy} onCancel={close}
+      folder={folder} entries={addBooksEntries} organization={effectiveOrganization} busy={busy} onCancel={close}
       onAdd={async contentHashes => {
-        await onApplyOrganization?.({ type: "moveBooks", contentHashes, folderId: folder.id });
+        await onApplyOrganization?.({ type: "moveBooks", ...shelfIdPatch, contentHashes, folderId: folder.id });
         close();
       }}
     />}

@@ -15,27 +15,52 @@ import {
   desktopSettlePlan,
   PageMotionSession,
   settlePlan,
+  settleProgress,
   type InterruptResult,
   type MotionSample,
   type PageMotionDriver,
   type SettlePlan,
 } from "../render/pageMotion";
+import { unit } from "../render/curl/curlGeometry";
+import {
+  CURL_DRAG_BEZIER,
+  CURL_DRAG_MIN_MS,
+  CURL_EXPEDITE_TAIL_MS,
+  CURL_TAP_BEZIER,
+  CURL_TAP_MIN_MS,
+  paintCurlFrame,
+  type CurlReleaseContext,
+  type ChapterSeamCurlSheet,
+} from "../render/curlPageMotion";
+import { mountCurlCanvas, type CurlPageSource } from "../render/readerViewportSnapshot";
+import { evaluateCubicBezier } from "../render/gesturePhysics";
 import { pageAxisSign, type PageProgression } from "../render/pagedDirection";
 import { expediteChapterHandoff } from "../render/chapterHandoffMotion";
+import {
+  flipDragVisualProgress,
+  flipFrames,
+  flipPerspective,
+  invertFlipDragProgress,
+  readFlipProgress,
+  resolveFlipPlan,
+  SINGLE_LIFT_DEGREES,
+  spineLight,
+} from "../render/bookFlipSurface";
+import type { ChapterSeamFlipSurface } from "../render/bookFlipFullBleed";
+import {
+  COVER_SHADOW_GRADIENT_NEXT,
+  COVER_SHADOW_GRADIENT_PREV,
+  COVER_SHADOW_WIDTH_PX,
+} from "../render/pageOverlay";
+import type { OverlayMotion } from "../render/settings";
 import { surfaceBackground } from "./readerSurfaceBackground";
 
 /** A cross-layer discrete handoff leaves time for display promotion within 200ms. */
 const HANDOFF_SETTLE_MS = 150;
 const MAX_SETTLE_MS = 560;
-const SETTLE_GRACE_MS = 50;
 /** Time for the host to acknowledge a cross-layer chapter request, not to lay it out. */
 export const LAYER_COMMIT_BUDGET_MS = 200;
 const COVER_SHADOW_ATTR = "data-cover-shadow";
-const COVER_SHADOW_WIDTH_PX = 28;
-const COVER_SHADOW_GRADIENT_NEXT =
-  "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
-const COVER_SHADOW_GRADIENT_PREV =
-  "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 
 type SeamElement = HTMLElement;
 
@@ -43,8 +68,8 @@ function isTransparent(value: string): boolean {
   return !value || value === "transparent" || value === "rgba(0, 0, 0, 0)";
 }
 
-/** 章边联动的呈现：滑动（两章并排移动）或覆盖（当前章滑出，下一章在下方露出）。 */
-export type SeamMotion = "slide" | "cover";
+/** Independent chapter iframes turn as whole sheets, never cloned browsing contexts. */
+export type SeamMotion = "slide" | OverlayMotion;
 
 /**
  * 若干屏的同步平移；与章内 TransformPageMotion 同一套中断/收尾约定。屏按阅读顺序排列，
@@ -55,20 +80,51 @@ export type SeamMotion = "slide" | "cover";
  * 在合成层滑出（不再使用全屏动态 `filter: brightness()`，避免每帧重算整屏滤镜）；
  * 位置仍是同一阅读偏移，拖动/中断/落定不变。
  */
+interface SeamCurlRun {
+  frame: number;
+  from: number;
+  to: number;
+  plan: SettlePlan;
+  curve: "tap" | "drag" | "plan";
+  duration: number;
+  elapsed: number;
+  lastNow: number;
+  rate: number;
+  releasePointer: { readonly anchor: number; readonly current: number } | undefined;
+  leafFraction: number;
+  done: () => void;
+}
+
 export class ChapterSeamDriver implements PageMotionDriver {
   private running: Animation[] = [];
+  private curlRun: SeamCurlRun | undefined;
   private releaseBusy: (() => void) | null = null;
   private held: number;
   private generation = 0;
-  private deadline: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
   private readonly sign: 1 | -1;
   private readonly cover: boolean;
+  private flip: boolean;
+  private readonly flipRestore: Array<() => void> = [];
+  private readonly curlRestore: Array<() => void> = [];
   private readonly origin: number;
-  private readonly target: number;
-  private readonly physicalNext: boolean;
+  private leaf: number;
+  private physicalNext: boolean;
   private readonly coverRestore: Array<{ screen: SeamElement; background: string }> = [];
   private coverShadowEl: HTMLElement | null = null;
+  private curlSheet: ChapterSeamCurlSheet | null = null;
+  private flipSurface: ChapterSeamFlipSurface | null = null;
+  private dragged = false;
+  private pointer?: { anchor: number; current: number };
+
+  private syncBusy(): void {
+    const busy = this.running.length > 0 || this.curlRun !== undefined;
+    if (busy && !this.releaseBusy) this.releaseBusy = holdInteractionBusy();
+    else if (!busy && this.releaseBusy) {
+      this.releaseBusy();
+      this.releaseBusy = null;
+    }
+  }
 
   /** The running seam turn; while one runs, background sync waits. */
   private get animations(): Animation[] {
@@ -77,11 +133,20 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   private set animations(next: Animation[]) {
     this.running = next;
-    if (next.length > 0 && !this.releaseBusy) this.releaseBusy = holdInteractionBusy();
-    else if (next.length === 0 && this.releaseBusy) {
-      this.releaseBusy();
-      this.releaseBusy = null;
-    }
+    this.syncBusy();
+  }
+
+  private setCurlRun(next: SeamCurlRun | undefined): void {
+    this.curlRun = next;
+    this.syncBusy();
+  }
+
+  get usesWebGLCurl(): boolean {
+    return this.curlSheet !== null;
+  }
+
+  get usesFullBleedFlip(): boolean {
+    return this.flipSurface !== null;
   }
 
   constructor(
@@ -93,20 +158,174 @@ export class ChapterSeamDriver implements PageMotionDriver {
     motion: SeamMotion = "slide",
     origin = 0,
     private readonly cachedSurfaceBackground: string | null = null,
+    curlSheet: ChapterSeamCurlSheet | null = null,
+    flipSurface: ChapterSeamFlipSurface | null = null,
   ) {
     this.sign = pageAxisSign(progression);
     this.origin = origin;
-    this.target = screens.length === 2 ? 1 - origin : -1;
-    this.cover = motion === "cover" && this.target >= 0;
-    this.physicalNext = (this.target > this.origin ? 1 : -1) * this.sign === 1;
+    this.cover = motion !== "slide" && screens.length === 2;
     this.held = initialPosition;
+    if (motion === "curl" && this.cover && curlSheet) {
+      flipSurface?.remove();
+      this.curlSheet = curlSheet;
+      this.flip = false;
+      this.leaf = origin;
+      this.physicalNext = (this.leaf === 0 ? 1 : -1) * this.sign === 1;
+      if (this.prepareCurl(initialPosition)) return;
+      // Warm WebGL sheet could not mount/render; fall back seamlessly to flip.
+      this.curlSheet = null;
+    } else if (curlSheet) {
+      curlSheet.release();
+    }
+    if (motion === "flip" && this.cover && flipSurface) {
+      this.flipSurface = flipSurface;
+      this.flip = true;
+      this.leaf = 0;
+      this.physicalNext = this.sign === 1;
+      if (this.prepareFullBleedFlip(initialPosition)) return;
+      this.flipSurface = null;
+    } else if (flipSurface) {
+      flipSurface.remove();
+    }
+    // Different chapter documents do not share a warmed viewport texture unless provided.
+    this.flip = (motion === "flip" || motion === "curl") && this.cover;
+    // Screens are in reading order. The earlier chapter is always on top:
+    // position 0 is flat, position W is lifted, whichever way we arrive.
+    this.leaf = this.flip ? 0 : origin;
+    this.physicalNext = (this.leaf === 0 ? 1 : -1) * this.sign === 1;
     if (this.cover) this.prepareCover();
     this.apply(initialPosition);
   }
 
+  setPointerHint(anchor: number, current: number): void {
+    if (Number.isFinite(anchor) && Number.isFinite(current)) {
+      this.pointer = { anchor: unit(anchor), current: unit(current) };
+    }
+  }
+
+  private prepareCurl(initialPosition: number): boolean {
+    const curl = this.curlSheet;
+    if (!curl) return false;
+    const earlier = this.screens[0];
+    const later = this.screens[1];
+    const anchorEl = this.screens[this.origin];
+    if (!earlier || !later || !anchorEl) {
+      curl.release();
+      return false;
+    }
+    const save = (node: HTMLElement, prop: string) => {
+      const prev = node.style.getPropertyValue(prop);
+      const prio = node.style.getPropertyPriority(prop);
+      this.curlRestore.push(() => {
+        if (prev) node.style.setProperty(prop, prev, prio);
+        else node.style.removeProperty(prop);
+      });
+    };
+    const backwardSpread = curl.sheet.spread && this.origin === 1;
+    const live = backwardSpread ? earlier : later;
+    const covered = backwardSpread ? later : earlier;
+    save(covered, "visibility");
+    save(covered, "opacity");
+    save(live, "visibility");
+    save(live, "z-index");
+    if (curl.pointer) this.pointer = { ...curl.pointer };
+    curl.setPointerListener?.((anchor, current) => this.setPointerHint(anchor, current));
+    if (!mountCurlCanvas(curl.sheet, anchorEl)) {
+      curl.setPointerListener?.(null);
+      for (const restore of this.curlRestore) restore();
+      this.curlRestore.length = 0;
+      curl.release();
+      return false;
+    }
+    live.style.setProperty("visibility", "visible", "important");
+    live.style.setProperty("z-index", "1");
+    covered.style.setProperty("visibility", "hidden", "important");
+    covered.style.setProperty("opacity", "0", "important");
+    try {
+      this.renderCurlFrame(initialPosition);
+      return true;
+    } catch {
+      curl.setPointerListener?.(null);
+      curl.sheet.canvas.remove();
+      for (const restore of this.curlRestore) restore();
+      this.curlRestore.length = 0;
+      curl.release();
+      return false;
+    }
+  }
+
+  private renderCurlFrame(position: number, releaseCtx?: CurlReleaseContext): void {
+    const curl = this.curlSheet;
+    if (!curl) return;
+    const curlP = unit(position / Math.max(1, this.width));
+    paintCurlFrame(curl.sheet, curlP, this.sign < 0, this.origin === 0, this.pointer, releaseCtx);
+  }
+
+  private paintCurl(position: number, releaseCtx?: CurlReleaseContext): boolean {
+    try {
+      this.renderCurlFrame(position, releaseCtx);
+      return true;
+    } catch (error) {
+      if (this.curlRun) {
+        cancelAnimationFrame(this.curlRun.frame);
+        this.setCurlRun(undefined);
+      }
+      this.onFault(error);
+      return false;
+    }
+  }
+
+  private prepareFullBleedFlip(initialPosition: number): boolean {
+    const surface = this.flipSurface;
+    if (!surface) return false;
+    const earlier = this.screens[0];
+    const later = this.screens[1];
+    if (!earlier || !later) {
+      surface.remove();
+      return false;
+    }
+    const save = (node: HTMLElement, prop: string) => {
+      const prev = node.style.getPropertyValue(prop);
+      const prio = node.style.getPropertyPriority(prop);
+      this.flipRestore.push(() => {
+        if (prev) node.style.setProperty(prop, prev, prio);
+        else node.style.removeProperty(prop);
+      });
+    };
+    const backwardSpread = surface.spread && this.origin === 1;
+    const live = backwardSpread ? earlier : later;
+    const covered = backwardSpread ? later : earlier;
+    save(covered, "visibility");
+    save(covered, "opacity");
+    save(live, "visibility");
+    save(live, "z-index");
+    live.style.setProperty("visibility", "visible", "important");
+    live.style.setProperty("z-index", "1");
+    covered.style.setProperty("visibility", "hidden", "important");
+    covered.style.setProperty("opacity", "0", "important");
+    surface.paint(unit(initialPosition / Math.max(1, this.width)));
+    return true;
+  }
+
   read(): MotionSample {
+    if (this.curlSheet) return { position: this.held };
+    if (this.flipSurface?.spread) {
+      const span = Math.max(1, this.width);
+      const visualP = this.animations.length === 0
+        ? unit(this.held / span)
+        : this.flipSurface.read(unit(this.held / span));
+      return { position: invertFlipDragProgress(visualP, true) * span };
+    }
     if (this.animations.length === 0) return { position: this.held };
-    const anchor = this.screens[this.origin];
+    if (this.flipSurface) {
+      const p = this.flipSurface.read(unit(this.held / Math.max(1, this.width)));
+      return { position: p * this.width };
+    }
+    const anchor = this.screens[this.leaf];
+    if (this.flip) {
+      const lift = readFlipProgress(anchor, SINGLE_LIFT_DEGREES, this.held / this.width);
+      return { position: lift * this.width };
+    }
     const value = anchor.ownerDocument.defaultView?.getComputedStyle(anchor).transform;
     if (!value) return { position: this.held };
     const x = value === "none" ? 0 : new DOMMatrixReadOnly(value).m41;
@@ -114,26 +333,126 @@ export class ChapterSeamDriver implements PageMotionDriver {
   }
 
   interrupt(): InterruptResult {
-    const sample = this.read();
+    if (this.curlSheet) {
+      ++this.generation;
+      if (this.curlRun) cancelAnimationFrame(this.curlRun.frame);
+      this.setCurlRun(undefined);
+      return { kind: "held", sample: { position: this.held } };
+    }
+    const span = Math.max(1, this.width);
+    const visualPos = this.flipSurface?.spread
+      ? (this.animations.length === 0
+          ? this.held
+          : this.flipSurface.read(unit(this.held / span)) * span)
+      : null;
+    const sample = visualPos !== null
+      ? { position: invertFlipDragProgress(unit(visualPos / span), true) * span }
+      : this.read();
     ++this.generation;
-    clearTimeout(this.deadline);
     const previous = this.animations;
     this.animations = [];
     // 先写同位置的底层样式再撤动画呈现，同一任务内完成，不跳到旧目标。
-    this.held = sample.position;
-    this.apply(sample.position);
+    this.held = visualPos !== null ? visualPos : sample.position;
+    this.apply(this.held);
     for (const animation of previous) animation.cancel();
     return { kind: "held", sample };
   }
 
   write(position: number): void {
     if (this.disposed) return;
-    this.held = position;
-    this.apply(position);
+    if (this.curlSheet) {
+      if (this.curlRun) this.interrupt();
+      this.held = position;
+      this.paintCurl(position);
+      return;
+    }
+    if (Math.abs(position - this.origin * this.width) > 0.5) this.dragged = true;
+    const span = Math.max(1, this.width);
+    this.held = this.flipSurface?.spread
+      ? flipDragVisualProgress(unit(position / span), true) * span
+      : position;
+    this.apply(this.held);
   }
 
   animateTo(position: number, plan: SettlePlan, done: () => void): void {
     if (this.disposed) return;
+    if (this.curlSheet) {
+      if (this.curlRun) {
+        cancelAnimationFrame(this.curlRun.frame);
+        this.setCurlRun(undefined);
+      }
+      const from = this.held;
+      const ticket = ++this.generation;
+      if (plan.durationMs <= 0 || Math.abs(position - from) < 0.5) {
+        this.held = position;
+        if (this.paintCurl(position) && !this.disposed && this.generation === ticket) done();
+        return;
+      }
+      const outgoingPos = this.origin * this.width;
+      const releasePointer = this.pointer ? { ...this.pointer } : undefined;
+      const tapFromRest = !releasePointer && Math.abs(from - outgoingPos) <= 0.5 && plan.durationMs >= 160;
+      const dragRelease = !tapFromRest && plan.curve === "bezier" && plan.durationMs >= 160;
+      const leafFraction = Math.abs(position - from) / Math.max(1, this.width);
+      const duration = tapFromRest
+        ? Math.max(plan.durationMs, Math.round(CURL_TAP_MIN_MS * leafFraction))
+        : dragRelease
+          ? Math.max(plan.durationMs, Math.round(CURL_DRAG_MIN_MS * leafFraction))
+          : plan.durationMs;
+      const now0 = performance.now();
+      const run: SeamCurlRun = {
+        frame: 0,
+        from,
+        to: position,
+        plan,
+        curve: tapFromRest ? "tap" : dragRelease ? "drag" : "plan",
+        duration,
+        elapsed: -(plan.delayMs ?? 0),
+        lastNow: now0,
+        rate: 1,
+        releasePointer,
+        leafFraction,
+        done,
+      };
+      this.setCurlRun(run);
+      if (!this.paintCurl(from, { pointer: releasePointer, u: 0, leafFraction })) return;
+      if (this.disposed || this.generation !== ticket || this.curlRun !== run) return;
+      const tick = (now: number) => {
+        if (this.disposed || this.generation !== ticket || this.curlRun !== run) return;
+        const dt = Math.max(0, now - run.lastNow);
+        if (now > run.lastNow) run.lastNow = now;
+        run.elapsed += dt * run.rate;
+        if (run.elapsed + 1e-3 >= run.duration) {
+          this.setCurlRun(undefined);
+          this.held = run.to;
+          if (
+            this.paintCurl(run.to, { pointer: run.releasePointer, u: 1, leafFraction: run.leafFraction }) &&
+            !this.disposed &&
+            this.generation === ticket
+          ) {
+            run.done();
+          }
+          return;
+        }
+        const u = unit(run.elapsed / run.duration);
+        const eased =
+          run.curve === "tap"
+            ? evaluateCubicBezier(CURL_TAP_BEZIER, u)
+            : run.curve === "drag"
+              ? evaluateCubicBezier(CURL_DRAG_BEZIER, u)
+              : settleProgress(run.plan, u);
+        this.held = run.from + (run.to - run.from) * eased;
+        if (
+          this.paintCurl(this.held, { pointer: run.releasePointer, u, leafFraction: run.leafFraction }) &&
+          !this.disposed &&
+          this.generation === ticket &&
+          this.curlRun === run
+        ) {
+          run.frame = requestAnimationFrame(tick);
+        }
+      };
+      run.frame = requestAnimationFrame(tick);
+      return;
+    }
     const from = this.held;
     const ticket = ++this.generation;
     if (plan.durationMs <= 0) {
@@ -142,57 +461,83 @@ export class ChapterSeamDriver implements PageMotionDriver {
       done();
       return;
     }
-    const { samples, timing } = buildSettleMotionKeyframes(from, position, plan);
-    const frames: Keyframe[][] = this.screens.map(() => []);
-    const shadowFrames: Keyframe[] = [];
-    for (const sample of samples) {
-      this.screens.forEach((_, index) => {
-        const frame: Keyframe = this.cover && index === this.target
-          ? { transform: this.transform(index, index * this.width) }
-          : { transform: this.transform(index, sample.position) };
-        if (sample.offset !== undefined) frame.offset = sample.offset;
-        if (sample.easing !== undefined) frame.easing = sample.easing;
-        frames[index].push(frame);
-      });
-      if (this.coverShadowEl) {
-        const frame: Keyframe = { transform: this.shadowTransform(sample.position) };
-        if (sample.offset !== undefined) frame.offset = sample.offset;
-        if (sample.easing !== undefined) frame.easing = sample.easing;
-        shadowFrames.push(frame);
-      }
-    }
+    const leafFraction = Math.abs(position - from) / Math.max(1, this.width);
+    const tapFromRest = !this.dragged && Math.abs(from - this.origin * this.width) <= 0.5 && plan.durationMs >= 160;
+    const effectivePlan = this.flip
+      ? resolveFlipPlan(plan, { tapFromRest, spread: Boolean(this.flipSurface?.spread), leafFraction })
+      : plan;
+    const buildFrames: typeof buildSettleMotionKeyframes = this.flip ? flipFrames : buildSettleMotionKeyframes;
+    const { samples, timing } = buildFrames(from, position, effectivePlan);
     const animations: Animation[] = [];
-    try {
-      // 同一任务内创建并绑定同一 timeline startTime：各段动画同帧起步，零 pending 重复帧。
-      this.screens.forEach((screen, index) => animations.push(screen.animate(frames[index], timing)));
-      if (this.coverShadowEl && typeof this.coverShadowEl.animate === "function") {
-        animations.push(this.coverShadowEl.animate(shadowFrames, timing));
+    if (this.flipSurface) {
+      const surface = this.flipSurface;
+      try {
+        for (const track of surface.tracks) {
+          const trackFrames = samples.map(({ position: pos, offset }) => ({
+            offset,
+            [track.property]: track.value(unit(pos / Math.max(1, this.width))),
+          }));
+          animations.push(track.node.animate(trackFrames, timing));
+        }
+        const timelineNow = animations[0]?.timeline?.currentTime;
+        if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+          for (const animation of animations) animation.startTime = timelineNow;
+        }
+      } catch (error) {
+        for (const animation of animations) animation.cancel();
+        for (const animation of animations) void animation.finished.catch(() => {});
+        this.onFault(error);
+        return;
       }
-      const timelineNow = animations[0]?.timeline?.currentTime;
-      if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
-        for (const animation of animations) animation.startTime = timelineNow;
+    } else {
+      const animatedIndices = this.cover ? [this.leaf] : this.screens.map((_, index) => index);
+      const frames: Keyframe[][] = animatedIndices.map(() => []);
+      const shadowFrames: Keyframe[] = [];
+      for (const sample of samples) {
+        animatedIndices.forEach((screenIndex, frameIndex) => {
+          const frame: Keyframe = { transform: this.transform(screenIndex, sample.position) };
+          if (sample.offset !== undefined) frame.offset = sample.offset;
+          if (sample.easing !== undefined) frame.easing = sample.easing;
+          frames[frameIndex].push(frame);
+        });
+        if (this.coverShadowEl) {
+          const frame: Keyframe = this.flip ? { opacity: spineLight(sample.position / this.width, false) }
+            : { transform: this.shadowTransform(sample.position) };
+          if (sample.offset !== undefined) frame.offset = sample.offset;
+          if (sample.easing !== undefined) frame.easing = sample.easing;
+          shadowFrames.push(frame);
+        }
       }
-    } catch (error) {
-      // 只建成一部分时先收回；宿主在 onFault 里撤销整个联动（此后 done 不再有效）。
-      for (const animation of animations) animation.cancel();
-      for (const animation of animations) void animation.finished.catch(() => {});
-      this.onFault(error);
-      return;
+      try {
+        // 同一任务内创建并绑定同一 timeline startTime：各段动画同帧起步，零 pending 重复帧。
+        animatedIndices.forEach((screenIndex, frameIndex) =>
+          animations.push(this.screens[screenIndex].animate(frames[frameIndex], timing)),
+        );
+        if (this.coverShadowEl && typeof this.coverShadowEl.animate === "function") {
+          animations.push(this.coverShadowEl.animate(shadowFrames, timing));
+        }
+        const timelineNow = animations[0]?.timeline?.currentTime;
+        if (typeof timelineNow === "number" && Number.isFinite(timelineNow)) {
+          for (const animation of animations) animation.startTime = timelineNow;
+        }
+      } catch (error) {
+        // 只建成一部分时先收回；宿主在 onFault 里撤销整个联动（此后 done 不再有效）。
+        for (const animation of animations) animation.cancel();
+        for (const animation of animations) void animation.finished.catch(() => {});
+        this.onFault(error);
+        return;
+      }
     }
     this.animations = animations;
     const fail = (error: unknown) => {
       if (this.disposed || ticket !== this.generation) return;
       ++this.generation;
-      clearTimeout(this.deadline);
       this.animations = [];
       for (const animation of animations) animation.cancel();
       this.onFault(error);
     };
-    this.deadline = setTimeout(() => fail(new Error("Chapter seam settlement exceeded its budget")),
-      plan.durationMs + SETTLE_GRACE_MS);
     void Promise.all(animations.map((animation) => animation.finished)).then(() => {
       if (this.disposed || ticket !== this.generation) return;
-      clearTimeout(this.deadline);
       this.held = position;
       this.apply(position);
       this.animations = [];
@@ -203,6 +548,17 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   /** A further turn already needs the next track. Finish this hand-off without jumping the visible strip. */
   expediteLanding(): void {
+    if (this.curlRun) {
+      const run = this.curlRun;
+      const now = performance.now();
+      const dt = Math.max(0, now - run.lastNow);
+      if (now > run.lastNow) run.lastNow = now;
+      run.elapsed += dt * run.rate;
+      const remaining = Math.max(0, run.duration - run.elapsed);
+      const targetRate = remaining / CURL_EXPEDITE_TAIL_MS;
+      if (targetRate > run.rate) run.rate = targetRate;
+      return;
+    }
     expediteChapterHandoff(this.animations);
   }
 
@@ -211,16 +567,31 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (this.disposed) return;
     this.disposed = true;
     ++this.generation;
-    clearTimeout(this.deadline);
+    if (this.curlRun) cancelAnimationFrame(this.curlRun.frame);
+    this.setCurlRun(undefined);
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
+    if (this.curlSheet) {
+      const curl = this.curlSheet;
+      this.curlSheet = null;
+      this.pointer = undefined;
+      curl.setPointerListener?.(null);
+      curl.sheet.canvas.remove();
+      for (const restore of this.curlRestore) restore();
+      this.curlRestore.length = 0;
+      curl.release();
+      return;
+    }
+    if (this.flipSurface) {
+      const surface = this.flipSurface;
+      this.flipSurface = null;
+      surface.remove();
+      for (const restore of this.flipRestore) restore();
+      this.flipRestore.length = 0;
+      return;
+    }
     if (this.coverShadowEl) {
-      try {
-        if (typeof this.coverShadowEl.remove === "function") this.coverShadowEl.remove();
-        else this.coverShadowEl.parentNode?.removeChild(this.coverShadowEl);
-      } catch {
-        // Ignore already-detached nodes.
-      }
+      this.coverShadowEl.remove();
       this.coverShadowEl = null;
     }
     for (const screen of this.screens) {
@@ -235,9 +606,15 @@ export class ChapterSeamDriver implements PageMotionDriver {
       else entry.screen.style.removeProperty("background-color");
     }
     this.coverRestore.length = 0;
+    for (const restore of this.flipRestore) restore();
   }
 
   private transform(index: number, position: number): string {
+    if (this.cover && index !== this.leaf) return "translate3d(0px, 0, 0)";
+    if (this.flip) {
+      const angle = -this.sign * SINGLE_LIFT_DEGREES * (position / this.width);
+      return `rotateY(${angle}deg)`;
+    }
     return `translate3d(${this.sign * (index * this.width - position)}px, 0, 0)`;
   }
 
@@ -249,21 +626,22 @@ export class ChapterSeamDriver implements PageMotionDriver {
 
   /** 覆盖模式：当前章与静态渐变前缘阴影同步滑出，相邻章停在原位且不改 filter。 */
   private apply(position: number): void {
-    if (this.cover) {
-      this.screens[this.origin].style.setProperty("transform", this.transform(this.origin, position));
-      this.screens[this.target].style.setProperty("transform", this.transform(this.target, this.target * this.width));
-      if (this.coverShadowEl) {
-        this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
-      }
+    if (this.flipSurface) {
+      this.flipSurface.paint(unit(position / Math.max(1, this.width)));
       return;
     }
     this.screens.forEach((screen, index) => screen.style.setProperty("transform", this.transform(index, position)));
+    if (this.coverShadowEl) {
+      if (this.flip) this.coverShadowEl.style.setProperty("opacity", String(spineLight(position / this.width, false)));
+      else this.coverShadowEl.style.setProperty("transform", this.shadowTransform(position));
+    }
   }
 
   /** 覆盖模式只在开始时摆一次：层级、页面底色与静态渐变前缘阴影层（零动态 brightness()）。 */
   private prepareCover(): void {
-    const moving = this.screens[this.origin];
-    const revealed = this.screens[this.target];
+    const moving = this.screens[this.leaf];
+    const revealed = this.screens[1 - this.leaf];
+    const host = moving.parentElement;
     const page = this.cachedSurfaceBackground || surfaceBackground(moving, ".reader") || "#fff";
     const side = this.physicalNext ? "next" : "prev";
     for (const screen of [moving, revealed]) {
@@ -277,9 +655,21 @@ export class ChapterSeamDriver implements PageMotionDriver {
     if (isTransparent(moving.style.getPropertyValue("background-color"))) moving.style.setProperty("background-color", page);
     if (isTransparent(revealed.style.getPropertyValue("background-color"))) revealed.style.setProperty("background-color", page);
     moving.setAttribute?.(COVER_SHADOW_ATTR, side);
+    if (this.flip) {
+      const set = (node: HTMLElement, name: string, value: string) => {
+        const previous = node.style.getPropertyValue(name);
+        this.flipRestore.push(() => previous ? node.style.setProperty(name, previous) : node.style.removeProperty(name));
+        node.style.setProperty(name, value);
+      };
+      set(moving, "transform-origin", this.physicalNext ? "left center" : "right center");
+      set(moving, "backface-visibility", "hidden");
+      if (host) {
+        set(host, "perspective", flipPerspective(this.width));
+        set(host, "perspective-origin", "center center");
+      }
+    }
 
     const doc = moving.ownerDocument;
-    const host = moving.parentElement;
     if (doc && host && typeof doc.createElement === "function" && typeof host.appendChild === "function") {
       const shadow = doc.createElement("div");
       shadow.className = "reader-cover-seam-shadow";
@@ -288,11 +678,11 @@ export class ChapterSeamDriver implements PageMotionDriver {
       shadow.style.setProperty("position", "absolute");
       shadow.style.setProperty("top", "0");
       shadow.style.setProperty("bottom", "0");
-      shadow.style.setProperty("left", "0");
-      shadow.style.setProperty("width", `${COVER_SHADOW_WIDTH_PX}px`);
-      shadow.style.setProperty("z-index", "2");
+      shadow.style.setProperty(this.flip && !this.physicalNext ? "right" : "left", "0");
+      shadow.style.setProperty("width", this.flip ? "22%" : `${COVER_SHADOW_WIDTH_PX}px`);
+      shadow.style.setProperty("z-index", this.flip ? "1" : "2");
       shadow.style.setProperty("pointer-events", "none");
-      shadow.style.setProperty("will-change", "transform");
+      shadow.style.setProperty("will-change", this.flip ? "opacity" : "transform");
       shadow.style.setProperty(
         "background",
         this.physicalNext ? COVER_SHADOW_GRADIENT_NEXT : COVER_SHADOW_GRADIENT_PREV,
@@ -321,6 +711,11 @@ export interface ChapterSeamOptions {
   motion?: SeamMotion;
   /** 宿主已缓存的纸面底色（覆盖模式跳过首帧 getComputedStyle）。 */
   surfaceBackground?: string | null;
+  /** In reading order, even on backward turns. */
+  curlSheet?: ChapterSeamCurlSheet | null;
+  laterSource?: CurlPageSource | null;
+  /** Full-bleed mobile/tablet hardcover flip surface mounted on `.app` (`z-index: 30`). */
+  flipSurface?: ChapterSeamFlipSurface | null;
   /** 落定：landed=true 停在别的屏（见 settledScreen），false 回到当前章。 */
   onSettled(landed: boolean): void;
   onFault(error: unknown, targetScreen: number | null): void;
@@ -348,7 +743,7 @@ export class ChapterSeam {
     const width = options.width;
     const motion = options.motion ?? "slide";
     // 覆盖模式只有“当前章滑出、相邻章露出”两层；多屏轨道不参与，避免第三层从下方透出。
-    const screens = motion === "cover"
+    const screens = motion !== "slide"
       ? (options.direction === 1 ? [options.current, options.neighbor] : [options.neighbor, options.current])
       : options.track ?? (options.direction === 1
         ? [options.current, options.neighbor] : [options.neighbor, options.current]);
@@ -356,8 +751,13 @@ export class ChapterSeam {
     if (this.currentPage < 0 || !screens.includes(options.neighbor)) throw new Error("seam track lacks its own screens");
     this.screenCount = screens.length;
     const start = this.currentPage * width;
+    let curlSheet = options.curlSheet ?? null;
+    if (curlSheet?.setLaterSource && (!options.laterSource || !curlSheet.setLaterSource(options.laterSource))) {
+      curlSheet.release();
+      curlSheet = null;
+    }
     this.driver = new ChapterSeamDriver(screens, width, options.progression, start, (error) => this.fault(error),
-      motion, this.currentPage, options.surfaceBackground ?? null);
+      motion, this.currentPage, options.surfaceBackground ?? null, curlSheet, options.flipSurface ?? null);
     this.session = new PageMotionSession(
       this.driver,
       screens.map((_, index) => index * width),
@@ -368,8 +768,9 @@ export class ChapterSeam {
         const plan = options.touch ? settlePlan(distance, velocity, width) : desktopSettlePlan(distance, width);
         // An over-budget settle falls back to the existing cubic; shortening
         // a sampled curve itself would leave its final keyframe short of the target.
-        if (plan.durationMs > MAX_SETTLE_MS || (options.handoff && !options.touch && plan.durationMs > HANDOFF_SETTLE_MS)) {
-          return { ...desktopSettlePlan(distance, width), durationMs: options.handoff && !options.touch ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
+        const shortHandoff = options.handoff && !options.touch && !this.driver.usesWebGLCurl;
+        if (plan.durationMs > MAX_SETTLE_MS || (shortHandoff && plan.durationMs > HANDOFF_SETTLE_MS)) {
+          return { ...desktopSettlePlan(distance, width), durationMs: shortHandoff ? HANDOFF_SETTLE_MS : MAX_SETTLE_MS };
         }
         return plan;
       },
@@ -389,6 +790,18 @@ export class ChapterSeam {
 
   get done(): boolean {
     return this.finished;
+  }
+
+  get usesWebGLCurl(): boolean {
+    return this.driver.usesWebGLCurl;
+  }
+
+  get usesFullBleedFlip(): boolean {
+    return this.driver.usesFullBleedFlip;
+  }
+
+  setPointerHint(anchor: number, current: number): void {
+    this.driver.setPointerHint(anchor, current);
   }
 
   /** 横向意图成立（含打断进行中的联动）；返回拖动票据。 */
@@ -417,6 +830,15 @@ export class ChapterSeam {
     const state = this.session.state;
     return state.kind === "dragging" && state.ticket === ticket &&
       (state.originPage + direction < 0 || state.originPage + direction > this.screenCount - 1);
+  }
+
+  /** If currently settling toward `direction` (away from currentPage), expedite landing without interrupting. */
+  expediteIfSettlingToward(direction: 1 | -1): boolean {
+    if (this.finished) return false;
+    const state = this.session.state;
+    if (state.kind !== "settling" || Math.sign(state.targetPage - this.currentPage) !== direction) return false;
+    this.driver.expediteLanding();
+    return true;
   }
 
   /** 独立翻页命令；"beyond" 表示越过了已备好的屏（宿主可预约到新章里再翻一次）。 */

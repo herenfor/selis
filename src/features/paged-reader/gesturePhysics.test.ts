@@ -9,7 +9,7 @@ import {
   evaluateSpringProgress,
   highRefreshKeyframeCount,
   TOUCH_TAP_CSS_EASING,
-} from "./gesturePhysics";
+} from "../../render/gesturePhysics";
 
 describe("gesturePhysics: VelocityTracker & computeReleaseVelocity", () => {
   it("computes exact velocity from a 25–40ms sliding window and ignores stale early samples", () => {

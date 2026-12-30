@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type WheelEvent as ReactWheelEvent } from "react";
 import type { ChapterPaginator } from "../../render/paginator";
-import type { ReaderSettings, TurnAnimation } from "../../render/settings";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
+import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import { pageAxisSign } from "../../render/pagedDirection";
 import { installPlainTap, type PlainTapInfo, type PlainTapPoint } from "../../render/plainTap";
 import { installPagedSwipe, PAGED_SWIPE_THRESHOLD_PX } from "../../render/pagedSwipe";
@@ -119,7 +120,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
   /** 淡入模式的落位动画；滑动模式由 startSlideTurn / 跨章滑入自行绘制。 */
   const triggerTurnAnimation = (dir: 1 | -1): void => {
     const mode = opts.resolvedTurnAnimation();
-    if (mode !== "fade" && mode !== "cover") {
+    if (mode !== "fade" && !isOverlayMotion(mode)) {
       if (opts.turnAnimTimerRef.current) {
         clearTimeout(opts.turnAnimTimerRef.current);
         opts.turnAnimTimerRef.current = null;
@@ -253,7 +254,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     }
     opts.swipeReleaseVelocityRef.current = null;
     const logicalDx = dx * pageAxisSign(opts.progressionNow());
-    if (opts.fills.enabled) opts.chapterTurn.interruptEntry();
+    if (opts.fills.enabled || opts.chapterTurn.overlayActive) opts.chapterTurn.interruptEntry();
     const direction = logicalDx < 0 ? 1 : -1;
     const p = opts.paginatorRef.current;
     const markSwipeFollowing = (): void => {
@@ -334,7 +335,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       }
       delete main.dataset.swipeFollow;
     }
-    if (opts.resolvedTurnAnimation() === "slide" && opts.joins.start(direction) && followJoin()) {
+    if (opts.isMotionTurn() && opts.joins.start(direction) && followJoin()) {
       opts.coldSwipeRef.current = null;
       props.onBoundarySwipePreview?.(null);
       return;
@@ -346,6 +347,14 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       return;
     }
     if (opts.liveSeam() && !opts.seamRef.current?.drag) opts.abortSeam();
+    const mode = opts.resolvedTurnAnimation();
+    if (mode === "flip" || mode === "curl") {
+      opts.coldSwipeRef.current = null;
+      props.onBoundarySwipePreview?.(null);
+      resetSwipeStyles(main);
+      if (opts.swipeHintRef.current) opts.swipeHintRef.current.textContent = "";
+      return;
+    }
     const canTurn = Boolean(
       p &&
         (direction === 1
@@ -467,17 +476,36 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     if (pendingCold) pendingCold.consumed = true;
     if (props.onBoundarySwipePreview) return;
     const anim = opts.resolvedTurnAnimation();
-    const useExitTransition = anim === "slide" || anim === "cover" || (pendingCold !== null && anim !== "none");
+    const useExitTransition = anim === "slide" || isOverlayMotion(anim) || (pendingCold !== null && anim !== "none");
     if (!useExitTransition) {
       if (pendingCold) applySwipePreview(null);
       triggerTurnAnimation(dir);
       return;
     }
     const active = opts.activeSlotRef.current;
+    // Overlay modes use JoinedSpreads for a confirmed common screen. A mere
+    // candidate (e.g. an unmeasured short chapter) must not suppress the turn.
+    const sharedEdge = anim === "slide" && !!active && opts.fills.candidate(active, dir) === targetIndex;
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    if (anim === "curl" && !sharedEdge && dir === 1) {
+      if (pendingCold && opts.readerContainerRef.current) {
+        resetSwipeStyles(opts.readerContainerRef.current);
+      }
+      curlSheet = active?.paginator?.takeChapterSeamSheet?.() ?? null;
+    }
     opts.chapterTurn.begin(
-      { direction: dir, spineIndex: targetIndex, book, explicitEpoch: props.navigation.explicitEpoch },
+      {
+        direction: dir,
+        spineIndex: targetIndex,
+        book,
+        explicitEpoch: props.navigation.explicitEpoch,
+        overlay: isOverlayMotion(anim) ? anim : undefined,
+        outgoingIframe: active?.iframe ?? null,
+        outgoingSpineIndex: active?.spineIndex ?? null,
+        curlSheet,
+      },
       pendingCold,
-      !!active && opts.fills.candidate(active, dir) === targetIndex,
+      sharedEdge,
     );
   };
 
@@ -603,7 +631,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
       }
       return;
     }
-    if (opts.fills.enabled) opts.chapterTurn.interruptEntry();
+    if (opts.fills.enabled || opts.chapterTurn.overlayActive) opts.chapterTurn.interruptEntry();
     if (opts.joins.turn(immediate)) return;
     const seamEntry = opts.liveSeam();
     if (seamEntry) {
@@ -626,7 +654,7 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
         return;
       }
       if (!seamEntry.landed && seamEntry.seam.turn(++opts.motionInputIdRef.current, immediate) !== "beyond") return;
-      if (immediate === seamEntry.seam.direction) seamEntry.pending = immediate;
+      if (seamEntry.landed || immediate === seamEntry.seam.direction) seamEntry.pending = immediate;
       return;
     }
     const requestChapterTurn = (adjacent: number): void => {
@@ -701,6 +729,14 @@ export function usePagedTurnAndGestures(opts: UsePagedTurnAndGesturesOptions) {
     if (paged) main.dataset.swipeInput = "true";
     const removeSwipe = paged
       ? installPagedSwipe(main, {
+          mouseEdges: () => {
+            const mode = opts.resolvedTurnAnimation();
+            return mode === "flip" || mode === "curl";
+          },
+          onPointerHint: (anchor, current) => {
+            opts.joins.setPointerHint(anchor, current);
+            opts.seamRef.current?.seam.setPointerHint?.(anchor, current);
+          },
           onNext: () => opts.turnPageRef.current(pageAxisSign(opts.progressionNow()), "ui"),
           onPrev: () => opts.turnPageRef.current((-pageAxisSign(opts.progressionNow())) as 1 | -1, "ui"),
           onPreview: (dx, velocityPxPerMs) => opts.updateSwipePreviewRef.current(dx, velocityPxPerMs),

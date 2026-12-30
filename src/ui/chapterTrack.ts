@@ -52,6 +52,9 @@ export class ChapterTrack {
   }
 
   prepare(current: PaginatorSlot, first: PaginatorSlot, direction: TurnDirection, motion: SeamMotion) {
+    // No prewarm transform may survive capture or promotion, including when
+    // a direction reversal borrows a different frame than the parked one.
+    this.unpark(first);
     const ahead = [first];
     const behind: PaginatorSlot[] = [];
     if (motion === "slide") {
@@ -105,6 +108,7 @@ export class ChapterTrack {
 
   reveal(slots: readonly PaginatorSlot[], current: PaginatorSlot, direction: TurnDirection): void {
     for (const slot of slots) {
+      this.claim(slot);
       slot.iframe.dataset.seamMember = "true";
       if (slot === current) continue;
       slot.iframe.style.removeProperty("visibility");

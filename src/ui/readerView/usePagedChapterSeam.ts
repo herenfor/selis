@@ -1,6 +1,8 @@
 import type { MutableRefObject } from "react";
 import type { ChapterPaginator, ChapterState } from "../../render/paginator";
-import type { ReaderSettings, TurnAnimation } from "../../render/settings";
+import { createChapterSeamFullBleedFlip, type ChapterSeamFlipSurface } from "../../render/bookFlipFullBleed";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
+import { isOverlayMotion, type ReaderSettings, type TurnAnimation } from "../../render/settings";
 import type { SpreadLeafSlot } from "../../render/pagedSpread";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
 import { ChapterSeam, type ExternalSeam, type SeamMotion } from "../chapterSeam";
@@ -38,6 +40,7 @@ export interface PagedChapterSeamContext {
   readonly preloadAllowedRef: MutableRefObject<boolean>;
   readonly presentationStandbyRef: MutableRefObject<boolean>;
   readonly latestRenderSettingsRef: MutableRefObject<ReaderSettings>;
+  readonly hasPhotoBackgroundRef?: MutableRefObject<boolean>;
   readonly cachedSurfaceBgRef: MutableRefObject<string | null>;
   readonly motionInputIdRef: MutableRefObject<number>;
   readonly onPageStateRef: MutableRefObject<(s: ChapterState) => void>;
@@ -45,12 +48,24 @@ export interface PagedChapterSeamContext {
   readonly refreshRibbonsRef: MutableRefObject<() => void>;
   readonly markRibbonMotion: (settleMs?: number) => void;
   readonly syncVisualPaintDegraded: (busy?: boolean) => void;
+  readonly syncSnapshotBlocked?: () => void;
   readonly isActiveSlot: ActivePaginatorChecker;
   readonly resolvedTurnAnimation: () => TurnAnimation;
   readonly backgroundHeld: () => boolean;
   readonly approachingChapterEdge: () => boolean;
   readonly getLeafSlot: () => SpreadLeafSlot | undefined;
-  readonly getExternalSeam: () => ((direction: 1 | -1) => ExternalSeam | null) | undefined;
+  readonly getExternalSeam: () =>
+    ((direction: 1 | -1, options?: { readonly deferIfPreparing?: boolean }) => ExternalSeam | "deferred" | null) | undefined;
+}
+
+const externalSeamCleanupListeners = new WeakMap<ChapterSeam, Set<() => void>>();
+
+/** Notify any paged view holding this external seam that the presentation layer cleaned it up. */
+export function notifyExternalSeamEnded(seam: ChapterSeam): void {
+  const listeners = externalSeamCleanupListeners.get(seam);
+  if (!listeners) return;
+  externalSeamCleanupListeners.delete(seam);
+  for (const listener of listeners) listener();
 }
 
 export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
@@ -59,6 +74,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     if (entry?.seam.done) {
       ctx.seamRef.current = null;
       ctx.idleGate.endHold(ctx.seamHoldKey);
+      ctx.syncSnapshotBlocked?.();
     }
     return ctx.seamRef.current;
   };
@@ -66,14 +82,14 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
   /** 当前章静止在 direction 一侧的章边、可以开始联动（来源另行判断）。 */
   const seamEdgeSlot = (direction: 1 | -1): PaginatorSlot | null => {
     const mode = ctx.resolvedTurnAnimation();
-    if ((mode !== "slide" && mode !== "cover") || ctx.inputPausedRef.current) return null;
+    if ((mode !== "slide" && !isOverlayMotion(mode)) || ctx.inputPausedRef.current) return null;
     const current = ctx.activeSlotRef.current;
     const p = current?.paginator;
     if (!current || !p || !ctx.isActiveSlot(current) || current.spineIndex === null || !current.ready ||
       current.state.status !== "ready" || !p.pageMotionIdle) return null;
     if (direction === 1 ? p.currentPage < p.pageCount - 1 : p.currentPage > 0) return null;
-    // 覆盖与章内共用 View Transition 驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
-    if (mode === "cover" && !p.pageMotionAvailable) return null;
+    // 覆盖/翻页/卷页与章内共用合成层驱动；驱动不可用时章内已退化为淡入，章边不单独做覆盖。
+    if (isOverlayMotion(mode) && !p.pageMotionAvailable) return null;
     return current;
   };
 
@@ -103,7 +119,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       ctx.getLeafSlot() ||
       ctx.backgroundHeld() ||
       ctx.presentationStandbyRef.current ||
-      (mode !== "slide" && mode !== "cover") ||
+      (mode !== "slide" && !isOverlayMotion(mode)) ||
       liveSeam() ||
       ctx.joinsRef.current?.moving ||
       ctx.idleGate.isBusy() ||
@@ -131,7 +147,7 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       ctx.getLeafSlot() ||
       ctx.backgroundHeld() ||
       ctx.presentationStandbyRef.current ||
-      (mode !== "slide" && mode !== "cover") ||
+      (mode !== "slide" && !isOverlayMotion(mode)) ||
       !ctx.approachingChapterEdge()
     ) {
       clearSeamPrewarm();
@@ -150,12 +166,14 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
       entry.external?.cancel();
       ctx.idleGate.endHold(ctx.seamHoldKey);
       ctx.syncVisualPaintDegraded();
+      ctx.syncSnapshotBlocked?.();
       return;
     }
     entry.seam.dispose();
     ctx.chapterTrack.release(entry.track, ctx.activeSlotRef.current);
     ctx.idleGate.endHold(ctx.seamHoldKey);
     ctx.syncVisualPaintDegraded();
+    ctx.syncSnapshotBlocked?.();
   };
 
   /** 外部意图（显式定位、暂停输入、退出）取消联动与待补的那一次翻页。 */
@@ -217,19 +235,33 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
   };
 
   /** 在章边开始一次联动：相邻章先摆到旁边一屏，再在同一任务内显示出来。 */
-  const startSeam = (direction: 1 | -1): ChapterSeam | null => {
+  const acquireSeam = (direction: 1 | -1, deferIfPreparing: boolean): ChapterSeam | "deferred" | null => {
     if (liveSeam()) return null;
     const slot = seamNeighborSlot(direction);
     if (!slot) {
       const externalFactory = ctx.getExternalSeam();
       if (!externalFactory || !seamEdgeSlot(direction)) return null;
       clearSeamPrewarm();
-      const external = externalFactory(direction);
-      if (!external) return null;
+      const external = externalFactory(direction, deferIfPreparing ? { deferIfPreparing: true } : undefined);
+      if (external === "deferred") return "deferred";
+      if (!external || external.seam.done) return null;
       ctx.seamRef.current = {
         seam: external.seam, slot: null, track: [], origin: 0, external, targetIndex: external.targetIndex,
         landed: false, landedWatchdog: null, drag: null, pending: null,
       };
+      let listeners = externalSeamCleanupListeners.get(external.seam);
+      if (!listeners) {
+        listeners = new Set();
+        externalSeamCleanupListeners.set(external.seam, listeners);
+      }
+      listeners.add(() => {
+        if (ctx.seamRef.current?.seam !== external.seam) return;
+        ctx.seamRef.current = null;
+        ctx.idleGate.endHold(ctx.seamHoldKey);
+        ctx.syncVisualPaintDegraded();
+        ctx.syncSnapshotBlocked?.();
+      });
+      ctx.syncSnapshotBlocked?.();
       ctx.markRibbonMotion(1200);
       return external.seam;
     }
@@ -237,13 +269,43 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
     const p = current?.paginator;
     const neighborPaginator = slot.paginator;
     if (!current || !p || !neighborPaginator || slot.spineIndex === null) return null;
-    const motion: SeamMotion = ctx.resolvedTurnAnimation() === "cover" ? "cover" : "slide";
+    const mode = ctx.resolvedTurnAnimation();
+    const motion: SeamMotion = isOverlayMotion(mode) ? mode : "slide";
     ctx.joinsRef.current?.detach();
     clearSeamPrewarm({ keepSlotVisible: slot });
     const track = ctx.chapterTrack.prepare(current, slot, direction, motion);
     // Begin hold BEFORE creating ChapterSeam so prepareCover() reads the synchronously
     // degraded CSS filter rather than an SVG url("#...") that is about to be emptied.
     ctx.idleGate.beginHold(ctx.seamHoldKey);
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    let flipSurface: ChapterSeamFlipSurface | null = null;
+    if (motion === "curl") {
+      if (direction === 1) {
+        curlSheet = p.takeChapterSeamSheet?.() ?? null;
+      } else {
+        const source = neighborPaginator.getCurlSource?.() ?? null;
+        curlSheet = source ? (p.takeChapterSeamSheet?.(source) ?? null) : null;
+      }
+    } else if (motion === "flip") {
+      const earlierSource = (direction === 1 ? p : neighborPaginator).getCurlSource?.() ?? null;
+      const laterSource = (direction === 1 ? neighborPaginator : p).getCurlSource?.() ?? null;
+      const isSpread =
+        (current.state.status === "ready" && current.state.effectiveColumns === 2) ||
+        (slot.state.status === "ready" && slot.state.effectiveColumns === 2);
+      if (earlierSource && (!isSpread || laterSource)) {
+        flipSurface = createChapterSeamFullBleedFlip({
+          iframe: current.iframe,
+          mountAnchor: current.iframe,
+          earlier: earlierSource,
+          later: isSpread ? laterSource : undefined,
+          progression: p.pageProgression,
+          spread: isSpread,
+          direction,
+          hasPhotoBackground: ctx.hasPhotoBackgroundRef?.current ?? false,
+        });
+      }
+    }
+    ctx.chapterTrack.reveal(track.slots, current, direction);
     let seam: ChapterSeam | null = null;
     try {
       seam = new ChapterSeam({
@@ -256,6 +318,9 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         touch: prefersCoarsePointer(),
         motion,
         surfaceBackground: ctx.cachedSurfaceBgRef.current,
+        curlSheet,
+        flipSurface,
+        laterSource: curlSheet?.setLaterSource ? (direction === 1 ? neighborPaginator : p).getCurlSource?.() : null,
         onSettled: (landed) => { if (seam) settleSeam(seam, landed); },
         onFault: (error, targetScreen) => {
           if (ctx.seamRef.current?.seam !== seam) return;
@@ -269,27 +334,37 @@ export function createPagedChapterSeamController(ctx: PagedChapterSeamContext) {
         },
       });
     } catch {
+      curlSheet?.release();
+      flipSurface?.remove();
+      ctx.chapterTrack.release(track.slots, current);
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
       return null;
     }
-    ctx.chapterTrack.reveal(track.slots, current, direction);
     ctx.seamRef.current = {
       seam, slot, track: track.slots, origin: track.origin, external: null, targetIndex: slot.spineIndex,
       landed: false, landedWatchdog: null, drag: null, pending: null,
     };
+    ctx.syncSnapshotBlocked?.();
     ctx.markRibbonMotion(1200);
     return seam;
   };
 
-  /** 按键/点按/滚轮在章边：联动到相邻章；不满足条件时返回 false，走原换章过渡。 */
+  const startSeam = (direction: 1 | -1): ChapterSeam | null => {
+    const acquired = acquireSeam(direction, false);
+    return acquired === "deferred" ? null : acquired;
+  };
+
+  /** 按键/点按/滚轮在章边：联动到相邻章；正在预热时由外层挂起等待，不退化为冷切换。 */
   const startSeamTurn = (direction: 1 | -1): boolean => {
-    const seam = startSeam(direction);
+    const seam = acquireSeam(direction, true);
+    if (seam === "deferred") return true;
     if (!seam) return false;
     const external = ctx.seamRef.current?.external;
     if ((external ? external.input.turn(direction) : seam.turn(++ctx.motionInputIdRef.current, direction)) === "moving") return true;
     if (ctx.seamRef.current?.external && !ctx.seamRef.current.external.fresh) {
       ctx.seamRef.current = null;
       ctx.idleGate.endHold(ctx.seamHoldKey, { cooldown: false });
+      ctx.syncSnapshotBlocked?.();
     } else {
       abortSeam();
     }

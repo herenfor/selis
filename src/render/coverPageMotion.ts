@@ -11,32 +11,27 @@
  *    WAAPI 合成器线程自主落定、半途读取实时 `DOMMatrixReadOnly.m41` 平滑打断与反向接手、
  *    以及连续快速翻页时原地复用克隆层（零重复克隆）。
  */
+import { holdInteractionBusy } from "../platform/cloudSyncActivity";
 import type { InterruptResult, MotionSample, SettlePlan } from "./pageMotion";
 import { buildSettleMotionKeyframes } from "./pageMotion";
-import { pageAxisSign, writePageScroll, type PageProgression } from "./pagedDirection";
+import { readSnapPosition } from "./nativeSnapPosition";
+import { pageAxisSign, writePageScroll } from "./pagedDirection";
 import { expediteChapterHandoff } from "./chapterHandoffMotion";
+import {
+  appendCloneViewerStyle,
+  COVER_SHADOW_GRADIENT_NEXT,
+  COVER_SHADOW_GRADIENT_PREV,
+  COVER_SHADOW_WIDTH_PX,
+  paperBackground,
+  populatePageClip,
+  type PageOverlayOptions,
+} from "./pageOverlay";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "./transformPageMotion";
 
 const COVER_LAYER_ATTR = "data-reader-cover-layer";
 const COVER_SHADOW_ATTR = "data-reader-cover-shadow";
-const SHADOW_WIDTH_PX = 28;
-const SHADOW_GRADIENT_NEXT =
-  "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
-const SHADOW_GRADIENT_PREV =
-  "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 
-export interface CoverPageMotionOptions {
-  readonly viewer: HTMLElement;
-  readonly offsets: readonly number[];
-  readonly step: number;
-  readonly progression: PageProgression;
-  /** 只写视觉滚动位置，不提交页码；用于在覆盖层下方露出目标页。 */
-  readonly preview: (position: number) => void;
-  /** 正常几何的滚动写入；取消/落定时使用。 */
-  readonly writeRest: (position: number) => void;
-  readonly read: () => number;
-  readonly onFault: (error: unknown) => void;
-}
+export type CoverPageMotionOptions = PageOverlayOptions;
 
 interface ActiveCoverTurn {
   origin: number;
@@ -51,16 +46,23 @@ interface ActiveCoverTurn {
   animation: Animation | null;
 }
 
-function isTransparent(value: string): boolean {
-  return !value || value === "transparent" || value === "rgba(0, 0, 0, 0)";
-}
-
 export class CoverPageMotion implements PageMotionSurfaceDriver {
   private turn: ActiveCoverTurn | null = null;
+  private releaseBusy: (() => void) | null = null;
   private generation = 0;
   private disposed = false;
+  private expedited = false;
   private readonly doc: Document;
   private readonly sign: 1 | -1;
+
+  private setBusy(active: boolean): void {
+    if (active && !this.releaseBusy) this.releaseBusy = holdInteractionBusy();
+    else if (!active && this.releaseBusy) {
+      const release = this.releaseBusy;
+      this.releaseBusy = null;
+      release();
+    }
+  }
 
   static supported(viewer: HTMLElement | null | undefined): boolean {
     return Boolean(viewer && typeof viewer.animate === "function");
@@ -100,6 +102,8 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     ++this.generation;
     const previous = turn.animation;
     turn.animation = null;
+    this.expedited = false;
+    this.setBusy(false);
     turn.held = sample.position;
     this.applyTransform(turn, sample.position);
     previous?.cancel();
@@ -133,6 +137,12 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
 
   animateTo(position: number, plan: SettlePlan, done: () => void): void {
     if (this.disposed) return;
+    this.expedited = false;
+    if (plan.durationMs <= 0) {
+      this.settleTo(position);
+      done();
+      return;
+    }
     let turn = this.turn;
     if (!turn) {
       const current = this.options.read();
@@ -156,65 +166,80 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     this.applyTransform(turn, sampledFrom);
     previous?.cancel();
 
-    const dir = Math.sign(turn.target - turn.origin);
-    const crossedPastOrigin = dir !== 0 && (position - turn.origin) * dir < -0.5;
-    const crossedPastTarget = dir !== 0 && (position - turn.target) * dir > 0.5;
     const ticket = ++this.generation;
+    this.advanceTurn(turn, sampledFrom, position, plan, ticket, done);
+  }
+
+  private advanceTurn(
+    turn: ActiveCoverTurn,
+    from: number,
+    destination: number,
+    plan: SettlePlan,
+    ticket: number,
+    done: () => void,
+  ): void {
+    if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
+    const dir = Math.sign(turn.target - turn.origin);
+    const crossedPastOrigin = dir !== 0 && (destination - turn.origin) * dir < -0.5;
+    const crossedPastTarget = dir !== 0 && (destination - turn.target) * dir > 0.5;
 
     if (crossedPastOrigin || crossedPastTarget) {
       const seamPos = crossedPastOrigin ? turn.origin : turn.target;
-      const destPage = this.nearestPage(position);
-      const seamPage = this.nearestPage(seamPos);
+      const destPage = readSnapPosition(this.options.offsets, destination)?.page ?? 0;
+      const seamPage = readSnapPosition(this.options.offsets, seamPos)?.page ?? 0;
       if (destPage !== seamPage) {
         const nextDir = (destPage > seamPage ? 1 : -1) as 1 | -1;
-        const nextOriginPage = destPage - nextDir;
-        const nextOriginOffset = this.options.offsets[nextOriginPage];
         const finalTarget = this.options.offsets[destPage];
+        const remainingLeaves = Math.abs(destPage - seamPage);
 
-        const launchPhase2 = (phase2DurationMs: number): void => {
+        const stepNextLeaf = (restDurationMs: number): void => {
           if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
-          this.retargetTurn(turn, nextDir, nextOriginOffset);
-          this.runSegmentAnimation(
+          if (!this.retargetTurn(turn, nextDir, seamPos)) {
+            this.finishTurn(turn, true, seamPos, done);
+            return;
+          }
+          this.advanceTurn(
             turn,
-            nextOriginOffset,
+            turn.origin,
             finalTarget,
-            { ...plan, durationMs: phase2DurationMs, delayMs: undefined },
+            { ...plan, durationMs: restDurationMs, delayMs: undefined },
             ticket,
-            () => {
-              this.finishTurn(turn, true, finalTarget, done);
-            },
+            done,
           );
         };
 
         // 采样点尚未到达接缝边界：先平滑走完当前区间的剩余位移到 0% 或 100% 全遮挡接缝，
-        // 在无视觉跳变的接缝处再切换底层页并启动第二段。
-        if (Math.abs(sampledFrom - seamPos) > 0.5 && plan.durationMs > 0) {
-          const totalDist = Math.abs(seamPos - sampledFrom) + Math.abs(finalTarget - nextOriginOffset);
-          const ratio = totalDist > 0 ? Math.abs(seamPos - sampledFrom) / totalDist : 0.4;
-          const phase1Ms = Math.max(16, Math.min(Math.round(plan.durationMs * 0.6), Math.round(plan.durationMs * ratio)));
-          const phase2Ms = Math.max(16, plan.durationMs - phase1Ms);
+        // 在无视觉跳变的接缝处逐叶切换底层页并继续推进，绝不跳过中间叶。
+        const segDist = Math.abs(seamPos - from);
+        if (segDist > 0.5 && plan.durationMs > 0) {
+          const totalDist = segDist + Math.abs(finalTarget - seamPos);
+          const maxSegMs = Math.max(16, plan.durationMs - remainingLeaves * 16);
+          const segMs = totalDist > 0
+            ? Math.max(16, Math.min(maxSegMs, Math.round(plan.durationMs * (segDist / totalDist))))
+            : 16;
+          const restMs = Math.max(remainingLeaves * 16, plan.durationMs - segMs);
           this.runSegmentAnimation(
             turn,
-            sampledFrom,
+            from,
             seamPos,
-            { ...plan, durationMs: phase1Ms },
+            { ...plan, durationMs: segMs },
             ticket,
-            () => launchPhase2(phase2Ms),
+            () => stepNextLeaf(restMs),
           );
           return;
         }
 
-        launchPhase2(plan.durationMs);
+        stepNextLeaf(plan.durationMs);
         return;
       }
     }
 
     const low = Math.min(turn.origin, turn.target);
     const high = Math.max(turn.origin, turn.target);
-    const clampedTarget = Math.max(low, Math.min(high, position));
+    const clampedTarget = Math.max(low, Math.min(high, destination));
     const completed = Math.abs(clampedTarget - turn.target) <= Math.abs(clampedTarget - turn.origin);
 
-    this.runSegmentAnimation(turn, sampledFrom, clampedTarget, plan, ticket, () => {
+    this.runSegmentAnimation(turn, from, clampedTarget, plan, ticket, () => {
       this.finishTurn(turn, completed, clampedTarget, done);
     });
   }
@@ -255,6 +280,8 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     }
 
     turn.animation = animation;
+    this.setBusy(true);
+    if (this.expedited) expediteChapterHandoff([animation]);
     void animation.finished.then(
       () => {
         if (this.disposed || this.turn !== turn || ticket !== this.generation) return;
@@ -280,6 +307,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
   settleTo(position: number): void {
     if (this.disposed) return;
     ++this.generation;
+    this.expedited = false;
     const turn = this.turn;
     if (turn) {
       this.teardownTurn(turn, position);
@@ -290,7 +318,9 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
 
   expediteLanding(): void {
     const animation = this.turn?.animation;
-    if (animation) expediteChapterHandoff([animation]);
+    if (!animation) return;
+    this.expedited = true;
+    expediteChapterHandoff([animation]);
   }
 
   setCompanions(_companions: readonly MotionCompanion[]): void {
@@ -308,10 +338,11 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
       this.cleanupTurnElements(turn);
       this.options.writeRest(rest);
     }
+    this.setBusy(false);
   }
 
   private beginTurn(direction: 1 | -1, current: number): ActiveCoverTurn | null {
-    const currentPage = this.nearestPage(current);
+    const currentPage = readSnapPosition(this.options.offsets, current)?.page ?? 0;
     const targetPage = currentPage + direction;
     if (targetPage < 0 || targetPage >= this.options.offsets.length) return null;
 
@@ -324,7 +355,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     const origin = this.options.offsets[currentPage];
     const target = this.options.offsets[targetPage];
     const physicalNext = direction * this.sign === 1;
-    const pageBg = this.pageBackground();
+    const pageBg = paperBackground(this.doc);
 
     // 使用自定义标签（非 div）避免作者 CSS 中的 `div p` / `div img` 意外命中覆盖层副本，
     // 并将 body 的 padding/border 精确同步到 clipBox 以保持与真实 #epub-viewer 完全一致的几何偏移。
@@ -344,21 +375,9 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     clipBox.style.setProperty("display", "block");
     clipBox.style.setProperty("position", "absolute");
     clipBox.style.setProperty("inset", "0");
-    clipBox.style.setProperty("box-sizing", "border-box");
     clipBox.style.setProperty("overflow", "hidden");
     clipBox.style.setProperty("background-color", pageBg);
-    this.syncBodyBoxInsets(clipBox, host);
-
-    const clone = this.options.viewer.cloneNode(true) as HTMLElement;
-    clone.setAttribute("aria-hidden", "true");
-    clone.style.setProperty("pointer-events", "none");
-    if (typeof clone.querySelectorAll === "function") {
-      const media = clone.querySelectorAll("video, audio");
-      for (let i = 0; i < media.length; i += 1) {
-        media[i].removeAttribute("autoplay");
-      }
-    }
-    clipBox.appendChild(clone);
+    const clone = populatePageClip(clipBox, this.options.viewer);
 
     const shadow = this.doc.createElement("epub-cover-shadow");
     shadow.setAttribute(COVER_SHADOW_ATTR, physicalNext ? "next" : "prev");
@@ -368,6 +387,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
 
     layer.appendChild(clipBox);
     layer.appendChild(shadow);
+    appendCloneViewerStyle(layer, this.doc);
 
     // 挂载覆盖层并定位到起点页后，立刻把底层正文移至目标页，整段过程都在同一任务内完成，无闪帧。
     host.appendChild(layer);
@@ -391,31 +411,10 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     return turn;
   }
 
-  private syncBodyBoxInsets(clipBox: HTMLElement, host: HTMLElement): void {
-    const view = this.doc.defaultView;
-    if (!view || typeof view.getComputedStyle !== "function") return;
-    try {
-      const style = view.getComputedStyle(host);
-      if (!style) return;
-      const sumInset = (pad: string, border: string): string => {
-        const p = Number.parseFloat(pad) || 0;
-        const b = Number.parseFloat(border) || 0;
-        const total = p + b;
-        return total > 0 ? `${total}px` : "0px";
-      };
-      clipBox.style.setProperty("padding-top", sumInset(style.paddingTop, style.borderTopWidth));
-      clipBox.style.setProperty("padding-right", sumInset(style.paddingRight, style.borderRightWidth));
-      clipBox.style.setProperty("padding-bottom", sumInset(style.paddingBottom, style.borderBottomWidth));
-      clipBox.style.setProperty("padding-left", sumInset(style.paddingLeft, style.borderLeftWidth));
-    } catch {
-      /* 降级无 body 内边距同步 */
-    }
-  }
-
-  private retargetTurn(turn: ActiveCoverTurn, direction: 1 | -1, nextOrigin: number): void {
-    const currentPage = this.nearestPage(nextOrigin);
+  private retargetTurn(turn: ActiveCoverTurn, direction: 1 | -1, nextOrigin: number): boolean {
+    const currentPage = readSnapPosition(this.options.offsets, nextOrigin)?.page ?? 0;
     const targetPage = currentPage + direction;
-    if (targetPage < 0 || targetPage >= this.options.offsets.length) return;
+    if (targetPage < 0 || targetPage >= this.options.offsets.length) return false;
     const origin = this.options.offsets[currentPage];
     const target = this.options.offsets[targetPage];
     const physicalNext = direction * this.sign === 1;
@@ -428,6 +427,7 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     writePageScroll(turn.clone, origin, this.options.progression);
     this.options.preview(target);
     this.applyTransform(turn, origin);
+    return true;
   }
 
   private configureShadow(shadow: HTMLElement, physicalNext: boolean): void {
@@ -435,16 +435,16 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
     shadow.style.setProperty("position", "absolute");
     shadow.style.setProperty("top", "0");
     shadow.style.setProperty("bottom", "0");
-    shadow.style.setProperty("width", `${SHADOW_WIDTH_PX}px`);
+    shadow.style.setProperty("width", `${COVER_SHADOW_WIDTH_PX}px`);
     shadow.style.setProperty("pointer-events", "none");
     if (physicalNext) {
       shadow.style.setProperty("left", "100%");
       shadow.style.removeProperty("right");
-      shadow.style.setProperty("background", SHADOW_GRADIENT_NEXT);
+      shadow.style.setProperty("background", COVER_SHADOW_GRADIENT_NEXT);
     } else {
       shadow.style.setProperty("right", "100%");
       shadow.style.removeProperty("left");
-      shadow.style.setProperty("background", SHADOW_GRADIENT_PREV);
+      shadow.style.setProperty("background", COVER_SHADOW_GRADIENT_PREV);
     }
   }
 
@@ -476,44 +476,8 @@ export class CoverPageMotion implements PageMotionSurfaceDriver {
   private cleanupTurnElements(turn: ActiveCoverTurn): void {
     const animation = turn.animation;
     turn.animation = null;
-    try {
-      animation?.cancel();
-    } catch {
-      // Ignore cancellation errors on finished/detached animations.
-    }
-    try {
-      if (typeof turn.layer.remove === "function") turn.layer.remove();
-      else turn.layer.parentNode?.removeChild(turn.layer);
-    } catch {
-      // Ignore already-detached nodes.
-    }
-  }
-
-  private nearestPage(position: number): number {
-    let best = 0;
-    let bestDistance = Number.POSITIVE_INFINITY;
-    for (let index = 0; index < this.options.offsets.length; index += 1) {
-      const distance = Math.abs(this.options.offsets[index] - position);
-      if (distance < bestDistance) {
-        best = index;
-        bestDistance = distance;
-      }
-    }
-    return best;
-  }
-
-  private pageBackground(): string {
-    const win = this.doc.defaultView;
-    const body = this.doc.body;
-    const bodyBg = body && win ? win.getComputedStyle(body).backgroundColor : "";
-    if (!isTransparent(bodyBg)) return bodyBg;
-    const declaredPaper = this.doc.documentElement?.getAttribute("data-reader-paper-bg")?.trim();
-    if (declaredPaper && !isTransparent(declaredPaper)) return declaredPaper;
-    const frame = win?.frameElement as HTMLElement | null;
-    const host = frame?.parentElement;
-    const hostWin = host?.ownerDocument.defaultView;
-    const hostBg = host && hostWin ? hostWin.getComputedStyle(host).backgroundColor : "";
-    if (!isTransparent(hostBg)) return hostBg;
-    return "#fff";
+    this.setBusy(false);
+    animation?.cancel();
+    turn.layer.remove();
   }
 }

@@ -11,7 +11,7 @@ import {
   computeReleaseVelocity,
   createSpringSettlePlan,
   evaluateSpringProgress,
-} from "../features/paged-reader/gesturePhysics";
+} from "../render/gesturePhysics";
 
 export interface SlideFrame {
   /** 当前页 scrollLeft */

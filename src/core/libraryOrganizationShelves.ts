@@ -1,11 +1,29 @@
 /**
  * CRDT types, validation, merge, and projection helpers for portable custom &
- * smart shelves inside `LibraryOrganization` (schema v3).
+ * smart shelves inside `LibraryOrganization` (schema v3+, folders in v4).
  *
  * Mirrors `src-tauri/src/library_organization/shelves.rs` 1-to-1.
  */
 import type { ManualReadingStatus as ShelfReadingStatus } from "./shelfTypes";
-import type { Register, Stamp } from "./libraryOrganization";
+import {
+  MAX_SAFE_COUNTER,
+  REGISTER_KEYS,
+  cmpStr,
+  codePointCount,
+  maxFolderCounter,
+  mergeDeletion,
+  mergeMap,
+  mergeRegister,
+  mergeShelfFolderFields,
+  rejectUnknownKeys,
+  validCanonicalUuid,
+  validContentHash,
+  validateShelfFolderFields,
+  validateStampObject,
+  type FolderState,
+  type Register,
+  type Stamp,
+} from "./libraryOrganizationCore";
 
 export const MAX_CUSTOM_SHELVES = 64;
 export const MAX_STORED_CUSTOM_SHELVES = 512;
@@ -15,9 +33,32 @@ export const MAX_CUSTOM_SHELF_RULE_VALUES = 200;
 export const MAX_CUSTOM_SHELF_RULE_QUERY_CODE_POINTS = 80;
 
 const READING_STATUSES: readonly ShelfReadingStatus[] = ["reading", "unread", "finished", "shelved"];
-const MAX_SAFE_COUNTER = 9_007_199_254_740_991;
-const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
+const SMART_RULE_KEYS: ReadonlySet<string> = new Set([
+  "statuses",
+  "favoritesOnly",
+  "tags",
+  "authors",
+  "languages",
+  "query",
+]);
+const SHELF_V3_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "kind",
+  "rule",
+  "books",
+  "createdAtMs",
+  "deleted",
+]);
+const SHELF_V4_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "kind",
+  "rule",
+  "books",
+  "folders",
+  "bookFolders",
+  "createdAtMs",
+  "deleted",
+]);
 
 export type OrganizationCustomShelfKind = "manual" | "smart";
 
@@ -35,37 +76,10 @@ export interface CustomShelfState {
   readonly kind: Register<OrganizationCustomShelfKind>;
   readonly rule?: Register<OrganizationSmartShelfRule>;
   readonly books?: Readonly<Record<string, Register<boolean>>>;
+  readonly folders?: Readonly<Record<string, FolderState>>;
+  readonly bookFolders?: Readonly<Record<string, Register<string | null>>>;
   readonly createdAtMs?: number;
   readonly deleted?: Stamp;
-}
-
-function codePointCount(value: string): number {
-  return [...value].length;
-}
-
-function validUuid(value: unknown): value is string {
-  return typeof value === "string" && CANONICAL_UUID_RE.test(value);
-}
-
-function validHash(value: unknown): value is string {
-  return typeof value === "string" && CONTENT_HASH_RE.test(value);
-}
-
-function validStampLocal(stamp: unknown): stamp is Stamp {
-  if (!stamp || typeof stamp !== "object" || Array.isArray(stamp)) return false;
-  const s = stamp as Record<string, unknown>;
-  return (
-    typeof s.counter === "number"
-    && Number.isInteger(s.counter)
-    && s.counter >= 1
-    && s.counter <= MAX_SAFE_COUNTER
-    && validUuid(s.deviceId)
-  );
-}
-
-function compareStampLocal(a: Stamp, b: Stamp): number {
-  if (a.counter !== b.counter) return a.counter < b.counter ? -1 : 1;
-  return a.deviceId === b.deviceId ? 0 : a.deviceId < b.deviceId ? -1 : 1;
 }
 
 export function validCustomShelfName(name: string): boolean {
@@ -118,7 +132,9 @@ export function normalizeOrganizationSmartRule(rule: OrganizationSmartShelfRule 
   if (authors.length > 0) out.authors = authors;
   const languages = cleanStrings(src.languages, MAX_CUSTOM_SHELF_RULE_VALUES);
   if (languages.length > 0) out.languages = languages;
-  const trimmedQuery = typeof src.query === "string" ? [...src.query.trim()].slice(0, MAX_CUSTOM_SHELF_RULE_QUERY_CODE_POINTS).join("") : "";
+  const trimmedQuery = typeof src.query === "string"
+    ? [...src.query.trim()].slice(0, MAX_CUSTOM_SHELF_RULE_QUERY_CODE_POINTS).join("")
+    : "";
   if (trimmedQuery) out.query = trimmedQuery;
   return out;
 }
@@ -145,10 +161,7 @@ function validateSmartRule(raw: unknown): OrganizationSmartShelfRule {
     throw new Error("自定义书架规则必须为对象");
   }
   const obj = raw as Record<string, unknown>;
-  const allowed = new Set(["statuses", "favoritesOnly", "tags", "authors", "languages", "query"]);
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) throw new Error(`自定义书架规则包含未知字段: ${key}`);
-  }
+  rejectUnknownKeys(obj, SMART_RULE_KEYS, "自定义书架规则");
   let statuses: ShelfReadingStatus[] | undefined;
   if (obj.statuses !== undefined) {
     if (!Array.isArray(obj.statuses)) throw new Error("自定义书架规则 statuses 无效");
@@ -194,6 +207,7 @@ function validateSmartRule(raw: unknown): OrganizationSmartShelfRule {
 export function validateCustomShelves(
   raw: unknown,
   allowShelves: boolean,
+  allowShelfFolders: boolean,
 ): Record<string, CustomShelfState> | undefined {
   if (raw === undefined) return undefined;
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -206,13 +220,18 @@ export function validateCustomShelves(
   if (entries.length > MAX_STORED_CUSTOM_SHELVES) {
     throw new Error("自定义书架数量超出安全上限");
   }
+  const allowedShelfKeys = allowShelfFolders ? SHELF_V4_KEYS : SHELF_V3_KEYS;
   const clean: Record<string, CustomShelfState> = {};
   for (const [shelfId, shelfRaw] of entries) {
-    if (!validUuid(shelfId)) throw new Error(`自定义书架含有无效 ID: ${shelfId}`);
+    if (!validCanonicalUuid(shelfId)) throw new Error(`自定义书架含有无效 ID: ${shelfId}`);
     if (!shelfRaw || typeof shelfRaw !== "object" || Array.isArray(shelfRaw)) {
       throw new Error(`自定义书架 ${shelfId} 格式无效`);
     }
     const s = shelfRaw as Record<string, unknown>;
+    if (!allowShelfFolders && (Object.prototype.hasOwnProperty.call(s, "folders") || Object.prototype.hasOwnProperty.call(s, "bookFolders"))) {
+      throw new Error("旧版本组织数据不能包含自定义书架文件夹");
+    }
+    rejectUnknownKeys(s, allowedShelfKeys, `自定义书架 ${shelfId}`);
     if (Object.prototype.hasOwnProperty.call(s, "deleted") && s.deleted === null) {
       throw new Error(`自定义书架 ${shelfId} 的 deleted 不能为 null`);
     }
@@ -222,25 +241,46 @@ export function validateCustomShelves(
     if (Object.prototype.hasOwnProperty.call(s, "books") && s.books === null) {
       throw new Error(`自定义书架 ${shelfId} 的 books 不能为 null`);
     }
+    if (Object.prototype.hasOwnProperty.call(s, "folders") && s.folders === null) {
+      throw new Error(`自定义书架 ${shelfId} 的 folders 不能为 null`);
+    }
+    if (Object.prototype.hasOwnProperty.call(s, "bookFolders") && s.bookFolders === null) {
+      throw new Error(`自定义书架 ${shelfId} 的 bookFolders 不能为 null`);
+    }
+
     const nameReg = s.name as Record<string, unknown> | undefined;
-    if (!nameReg || typeof nameReg !== "object" || typeof nameReg.value !== "string" || !validCustomShelfName(nameReg.value) || !validStampLocal(nameReg.stamp)) {
+    if (!nameReg || typeof nameReg !== "object" || Array.isArray(nameReg)) {
       throw new Error(`自定义书架 ${shelfId} 名称无效`);
     }
+    rejectUnknownKeys(nameReg, REGISTER_KEYS, `自定义书架 ${shelfId}.name`);
+    if (typeof nameReg.value !== "string" || !validCustomShelfName(nameReg.value)) {
+      throw new Error(`自定义书架 ${shelfId} 名称无效`);
+    }
+    const nameStamp = validateStampObject(nameReg.stamp, `自定义书架 ${shelfId}.name`);
+
     const kindReg = s.kind as Record<string, unknown> | undefined;
-    if (!kindReg || typeof kindReg !== "object" || (kindReg.value !== "manual" && kindReg.value !== "smart") || !validStampLocal(kindReg.stamp)) {
+    if (!kindReg || typeof kindReg !== "object" || Array.isArray(kindReg)) {
       throw new Error(`自定义书架 ${shelfId} 类型无效`);
     }
+    rejectUnknownKeys(kindReg, REGISTER_KEYS, `自定义书架 ${shelfId}.kind`);
+    if (kindReg.value !== "manual" && kindReg.value !== "smart") {
+      throw new Error(`自定义书架 ${shelfId} 类型无效`);
+    }
+    const kindStamp = validateStampObject(kindReg.stamp, `自定义书架 ${shelfId}.kind`);
+
     let ruleReg: Register<OrganizationSmartShelfRule> | undefined;
     if (s.rule !== undefined) {
-      const r = s.rule as Record<string, unknown>;
-      if (!r || typeof r !== "object" || !validStampLocal(r.stamp)) {
+      if (!s.rule || typeof s.rule !== "object" || Array.isArray(s.rule)) {
         throw new Error(`自定义书架 ${shelfId} 规则时钟无效`);
       }
+      const r = s.rule as Record<string, unknown>;
+      rejectUnknownKeys(r, REGISTER_KEYS, `自定义书架 ${shelfId}.rule`);
       ruleReg = {
         value: validateSmartRule(r.value),
-        stamp: { counter: r.stamp.counter, deviceId: r.stamp.deviceId },
+        stamp: validateStampObject(r.stamp, `自定义书架 ${shelfId}.rule`),
       };
     }
+
     let booksMap: Record<string, Register<boolean>> | undefined;
     if (s.books !== undefined) {
       if (!s.books || typeof s.books !== "object" || Array.isArray(s.books)) {
@@ -253,15 +293,23 @@ export function validateCustomShelves(
       if (bookEntries.length > 0) {
         booksMap = {};
         for (const [hash, regRaw] of bookEntries) {
-          if (!validHash(hash)) throw new Error(`自定义书架含有无效书籍指纹: ${hash}`);
-          const reg = regRaw as Record<string, unknown> | undefined;
-          if (!reg || typeof reg !== "object" || typeof reg.value !== "boolean" || !validStampLocal(reg.stamp)) {
+          if (!validContentHash(hash)) throw new Error(`自定义书架含有无效书籍指纹: ${hash}`);
+          if (!regRaw || typeof regRaw !== "object" || Array.isArray(regRaw)) {
             throw new Error(`自定义书架书籍成员无效: ${hash}`);
           }
-          booksMap[hash] = { value: reg.value, stamp: { counter: reg.stamp.counter, deviceId: reg.stamp.deviceId } };
+          const reg = regRaw as Record<string, unknown>;
+          rejectUnknownKeys(reg, REGISTER_KEYS, `自定义书架 ${shelfId}.books.${hash}`);
+          if (typeof reg.value !== "boolean") {
+            throw new Error(`自定义书架书籍成员无效: ${hash}`);
+          }
+          booksMap[hash] = {
+            value: reg.value,
+            stamp: validateStampObject(reg.stamp, `自定义书架 ${shelfId}.books.${hash}`),
+          };
         }
       }
     }
+
     let createdAtMs = 0;
     if (s.createdAtMs !== undefined) {
       if (typeof s.createdAtMs !== "number" || !Number.isInteger(s.createdAtMs) || s.createdAtMs < 0 || s.createdAtMs > MAX_SAFE_COUNTER) {
@@ -269,16 +317,22 @@ export function validateCustomShelves(
       }
       createdAtMs = s.createdAtMs;
     }
+
     let deleted: Stamp | undefined;
     if (s.deleted !== undefined) {
-      if (!validStampLocal(s.deleted)) throw new Error(`自定义书架 ${shelfId} 删除时钟无效`);
-      deleted = { counter: s.deleted.counter, deviceId: s.deleted.deviceId };
+      deleted = validateStampObject(s.deleted, `自定义书架 ${shelfId} 删除时钟`);
     }
+
+    const folderFields = allowShelfFolders
+      ? validateShelfFolderFields(s.folders, s.bookFolders)
+      : {};
+
     clean[shelfId] = {
-      name: { value: nameReg.value, stamp: { counter: nameReg.stamp.counter, deviceId: nameReg.stamp.deviceId } },
-      kind: { value: kindReg.value, stamp: { counter: kindReg.stamp.counter, deviceId: kindReg.stamp.deviceId } },
+      name: { value: nameReg.value, stamp: nameStamp },
+      kind: { value: kindReg.value, stamp: kindStamp },
       ...(ruleReg ? { rule: ruleReg } : {}),
       ...(booksMap ? { books: booksMap } : {}),
+      ...folderFields,
       createdAtMs,
       ...(deleted ? { deleted } : {}),
     };
@@ -286,48 +340,29 @@ export function validateCustomShelves(
   return Object.keys(clean).length > 0 ? clean : undefined;
 }
 
-function mergeGenericRegister<T>(
-  a: Register<T> | undefined,
-  b: Register<T> | undefined,
-  cmpValue: (left: T, right: T) => number,
-): Register<T> | undefined {
-  if (!a) return b;
-  if (!b) return a;
-  const order = compareStampLocal(a.stamp, b.stamp);
-  if (order !== 0) return order > 0 ? a : b;
-  return cmpValue(a.value, b.value) >= 0 ? a : b;
-}
-
-function cmpStr(a: string, b: string): number {
-  return a === b ? 0 : a < b ? -1 : 1;
-}
-
 export function mergeCustomShelfState(a: CustomShelfState, b: CustomShelfState): CustomShelfState {
-  const name = mergeGenericRegister(a.name, b.name, cmpStr)!;
-  const kind = mergeGenericRegister(a.kind, b.kind, cmpStr)!;
-  const rule = mergeGenericRegister(
+  const name = mergeRegister(a.name, b.name, cmpStr)!;
+  const kind = mergeRegister(a.kind, b.kind, cmpStr)!;
+  const rule = mergeRegister(
     a.rule,
     b.rule,
     (l, r) => cmpStr(JSON.stringify(l), JSON.stringify(r)),
   );
-  const aBooks = a.books ?? {};
-  const bBooks = b.books ?? {};
-  const bookKeys = [...new Set([...Object.keys(aBooks), ...Object.keys(bBooks)])].sort();
-  const books: Record<string, Register<boolean>> = {};
-  for (const key of bookKeys) {
-    const merged = mergeGenericRegister(aBooks[key], bBooks[key], (l, r) => (l === r ? 0 : l ? 1 : -1));
-    if (merged) books[key] = merged;
-  }
+  const books = mergeMap(
+    a.books ?? {},
+    b.books ?? {},
+    (left, right) => mergeRegister(left, right, (l, r) => (l === r ? 0 : l ? 1 : -1))!,
+  );
   const ca = a.createdAtMs ?? 0;
   const cb = b.createdAtMs ?? 0;
   const createdAtMs = ca === 0 ? cb : cb === 0 ? ca : Math.min(ca, cb);
-  const deleted = !a.deleted ? b.deleted : !b.deleted ? a.deleted
-    : compareStampLocal(a.deleted, b.deleted) >= 0 ? a.deleted : b.deleted;
+  const deleted = mergeDeletion(a.deleted, b.deleted);
   return {
     name,
     kind,
     ...(rule ? { rule } : {}),
     ...(Object.keys(books).length > 0 ? { books } : {}),
+    ...mergeShelfFolderFields(a, b),
     createdAtMs,
     ...(deleted ? { deleted } : {}),
   };
@@ -345,6 +380,10 @@ export function maxShelfCounter(shelves: Readonly<Record<string, CustomShelfStat
       }
     }
     if (shelf.deleted) max = Math.max(max, shelf.deleted.counter);
+    max = Math.max(max, maxFolderCounter(shelf.folders));
+    for (const assignment of Object.values(shelf.bookFolders ?? {})) {
+      max = Math.max(max, assignment.stamp.counter);
+    }
   }
   return max;
 }

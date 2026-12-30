@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChapterPaginator } from "./paginator";
 import { MotionWindowIdleLease } from "./motionWindowIdleLease";
+import { PageMotionSession } from "./pageMotion";
 import { TransformPageMotion } from "./transformPageMotion";
 
 beforeEach(() => vi.useFakeTimers());
@@ -186,7 +187,7 @@ describe("paginator retained motion window", () => {
       columnStep: columns === 2 ? 500 : 1000, spreadStep,
     });
     Object.assign(p, {
-      viewer: { animate: vi.fn() }, slideMotionWanted: true, coverMotionWanted: false, disposed: false,
+      viewer: { animate: vi.fn() }, slideMotionWanted: true, overlayMotion: null, disposed: false,
       motionWindowForeground: true,
       settings: { readingMode: "paginated" }, pageMotionUnsupportedKey: null, snapOffsetsCache: { key: "layout" },
       prefersTouchPaging: () => false,
@@ -215,8 +216,10 @@ describe("paginator retained motion window", () => {
     // 覆盖模式使用纯合成器双页层，viewer 不扩窗且不依赖 startViewTransition，全平台保持可用。
     p.spreadGeometry = geometry(2, 1000);
     p.slideMotionWanted = false;
-    p.coverMotionWanted = true;
+    p.overlayMotion = "cover";
     p.contentDoc = {};
+    expect(p.pageMotionAvailable).toBe(true);
+    p.overlayMotion = "flip";
     expect(p.pageMotionAvailable).toBe(true);
   });
   it("背景/缓存章立即释放；恢复前台只对已完成定位的当前章准备", () => {
@@ -739,5 +742,133 @@ describe("paginator retained motion window", () => {
     expect(p.motionRelease(ticket, 1, 1.5)).toBe(true);
     expect(p.emit).toHaveBeenCalledTimes(1);
     expect(p.emit).toHaveBeenLastCalledWith(expect.objectContaining({ currentPage: 3, transient: true }));
+  });
+
+  it("includes column count in snapOffsetsCache.key across 1 col <-> 2 col switches on both spread and non-spread paths", () => {
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    Object.assign(p, {
+      flowProgression: "ltr",
+      verticalLayoutGeneration: 0,
+      metrics: { pageCount: 1, currentPage: 0 },
+      step: 800,
+      effectiveColumns: 1,
+      spreadLayout: {
+        geometry: { columns: 1, columnWidth: 800, columnStep: 800, spreadStep: 800, gap: 0, viewportWidth: 800 },
+        requiredScrollWidth: 800,
+        leadingColumns: 0,
+      },
+      snapOffsetsCache: null,
+    });
+    p.nativeSnapOffsets();
+    const keySpread1 = p.snapOffsetsCache.key;
+    p.spreadLayout = {
+      ...p.spreadLayout,
+      geometry: { ...p.spreadLayout.geometry, columns: 2 },
+    };
+    p.nativeSnapOffsets();
+    const keySpread2 = p.snapOffsetsCache.key;
+    expect(keySpread2).not.toBe(keySpread1);
+
+    p.spreadLayout = null;
+    p.effectiveColumns = 1;
+    p.nativeSnapOffsets();
+    const keyNonSpread1 = p.snapOffsetsCache.key;
+    p.effectiveColumns = 2;
+    p.nativeSnapOffsets();
+    const keyNonSpread2 = p.snapOffsetsCache.key;
+    expect(keyNonSpread2).not.toBe(keyNonSpread1);
+  });
+
+  it("setTurnMotion switches cleanly once without double dispose/prepare churn and updateTheme invalidates only on real change", () => {
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    const disposePageMotion = vi.fn();
+    const prepareMotion = vi.fn();
+    const invalidateSnapshot = vi.fn();
+    const themeUpdate = vi.fn();
+    Object.assign(p, {
+      slideMotionWanted: false,
+      overlayMotion: null,
+      nativeSnapEnabled: false,
+      loadSeq: 1,
+      displayReadySeq: 1,
+      displayReadyResult: true,
+      viewer: null,
+      disposed: false,
+      settings: { theme: "light", readingMode: "paginated" },
+      themeController: { update: themeUpdate },
+      noteHighlightGroups: [],
+      disposePageMotion,
+      prepareMotion,
+      invalidateSnapshot,
+      disarmNativeSnap: vi.fn(),
+    });
+    p.setTurnMotion("curl");
+    expect(disposePageMotion).toHaveBeenCalledTimes(1);
+    expect(prepareMotion).toHaveBeenCalledTimes(1);
+    p.setTurnMotion("curl");
+    expect(disposePageMotion).toHaveBeenCalledTimes(1);
+    expect(prepareMotion).toHaveBeenCalledTimes(1);
+    p.setTurnMotion("slide");
+    expect(disposePageMotion).toHaveBeenCalledTimes(2);
+    expect(prepareMotion).toHaveBeenCalledTimes(2);
+
+    // Same-theme updateTheme is a no-op for snapshot invalidation.
+    p.updateTheme("light");
+    expect(invalidateSnapshot).not.toHaveBeenCalled();
+    p.updateTheme("dark");
+    expect(invalidateSnapshot).toHaveBeenCalledOnce();
+  });
+
+  it("Astra #4: motionBeginDrag + motionDrag during interrupted 0→2 settle continues smoothly from 300px without clamping jump", () => {
+    let visualPosition = 0;
+    const offsets = [0, 800, 1600, 2400];
+    const driver = {
+      active: true,
+      windowScroll: 0,
+      read: () => ({ position: visualPosition }),
+      interrupt: () => ({ kind: "held" as const, sample: { position: visualPosition } }),
+      write: (position: number) => { visualPosition = position; },
+      animateTo: vi.fn(),
+      holdSettledAt: vi.fn(),
+      settleTo: vi.fn(),
+      expediteLanding: vi.fn(),
+      setCompanions: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const p = Object.create(ChapterPaginator.prototype) as Pager;
+    const lease = leaseFixture().lease;
+    Object.assign(p, {
+      viewer: { clientWidth: 800 },
+      disposed: false,
+      settings: { readingMode: "paginated" },
+      metrics: { currentPage: 0, pageCount: 4 },
+      pageMotionPendingChapter: null,
+      snapOffsetsCache: { key: "800x4", offsets },
+      nativeSnapOffsets: () => offsets,
+      closeFootnoteForNavigation: vi.fn(),
+      clearSearchHighlightForDocument: vi.fn(),
+      reportPageMotionLivePage: vi.fn(),
+      ensurePageMotion: () => p.pageMotion,
+    });
+    const session = new PageMotionSession(
+      driver,
+      offsets,
+      0,
+      () => {},
+      () => {},
+    );
+    p.pageMotion = { session, driver, lease, key: "800x4", viewer: p.viewer };
+
+    expect(p.motionTurn(1, 1, false)).toBe("moving");
+    expect(p.motionTurn(1, 2, false)).toBe("moving");
+    expect(session.state).toMatchObject({ kind: "settling", targetPage: 2 });
+
+    visualPosition = 300;
+    const ticket = p.motionBeginDrag(1);
+    expect(typeof ticket).toBe("number");
+    p.motionDrag(ticket, -10);
+    expect(visualPosition).toBe(310);
+    p.motionDrag(ticket, -40);
+    expect(visualPosition).toBe(340);
   });
 });

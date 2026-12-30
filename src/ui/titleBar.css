@@ -73,6 +73,59 @@
   padding: 0 0 0 16px;
 }
 
+.titlebar-shelf-host:empty {
+  display: none;
+}
+
+/* 桌面原生一体化书架标题栏：Portal 挂载后隐藏兜底标题区，铺满窗口控制键左侧；
+   采用与左侧栏同源的哑光主题底色，全主题自然融为统一边框而不割裂 */
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
+  height: 40px;
+  padding: 0;
+  background: color-mix(in srgb, var(--fg) 3.2%, var(--bg));
+  border-bottom: var(--hairline) solid color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+/* 3D 空间书架时顶栏回归与舞台一致的主题底色 */
+.app:has(.spatial-viewport) .titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) {
+  background: var(--bg);
+}
+
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-left,
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-middle {
+  display: none;
+}
+
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-right {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  margin-left: 0;
+}
+
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) #selis-shelf-titlebar-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-controls {
+  margin-left: 0;
+}
+
+.titlebar-shelf:has(#selis-shelf-titlebar-host:not(:empty)) .titlebar-controls::before {
+  content: "";
+  width: 1px;
+  height: 18px;
+  align-self: center;
+  flex: none;
+  margin: 0 2px 0 4px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  pointer-events: none;
+}
+
 /* 阅读器视图与独立阅读来信视图 */
 .titlebar-reader,
 .titlebar-letter {
@@ -336,6 +389,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
   border-radius: var(--r-sm);
@@ -400,11 +454,6 @@
 .titlebar-bookmark-btn.active {
   opacity: 1;
   color: var(--ui-bookmark);
-}
-
-.titlebar-bookmark-list-btn.active {
-  opacity: 1;
-  background: var(--btn-tint-hover);
 }
 
 /* 窗口三联按键容器 */

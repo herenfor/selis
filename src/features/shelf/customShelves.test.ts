@@ -3,14 +3,19 @@ import { emptyOrganization, type LibraryOrganization } from "../../ui/libraryOrg
 import type { ShelfEntry } from "../../ui/shelf";
 import {
   addBooksToCustomShelf,
+  buildRestoreCustomShelfFolderCommands,
   buildUpsertCustomShelfCommand,
+  canonicalizeCustomShelfId,
+  canonicalizeCustomShelves,
   createCustomShelf,
   customShelfBookKey,
   deleteCustomShelf,
   filterEntriesByCustomShelf,
   hasLegacyCustomShelvesToMigrate,
+  hasPendingCustomShelfBackupRestore,
   loadCustomShelves,
   markLegacyCustomShelvesMigrated,
+  markPendingCustomShelfBackupRestore,
   matchesCustomShelf,
   normalizeCustomShelves,
   normalizeSmartShelfRule,
@@ -114,6 +119,24 @@ describe("custom shelf normalization", () => {
 });
 
 describe("custom shelf storage", () => {
+  it("preserves folder events in projections, local storage, and shelf kind changes", () => {
+    storage();
+    const id = "00000000-0000-4000-8000-000000000001";
+    const stamp = { counter: 7, deviceId: id };
+    const fields = {
+      folders: { [id]: { name: { value: "Nested", stamp }, deleted: stamp } },
+      bookFolders: { ["a".repeat(64)]: { value: null, stamp } },
+    };
+    const shelves = projectCustomShelvesFromOrganization({
+      ...emptyOrganization(), shelves: { [id]: { name: { value: "Shelf", stamp }, kind: { value: "manual", stamp }, ...fields } },
+    });
+    const smart = updateCustomShelf(shelves, id, { kind: "smart" });
+    saveCustomShelves(smart);
+    expect(loadCustomShelves()[0]).toMatchObject({ ...fields, kind: "smart" });
+    expect(normalizeCustomShelves([{ ...smart[0], bookFolders: null }])[0].bookFolders).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
   it("round-trips through safeLocalStorage", () => {
     const values = storage();
     expect(loadCustomShelves()).toEqual([]);
@@ -199,6 +222,63 @@ describe("custom shelf CRUD", () => {
     expect(purged[2]).toBe(shelves[2]);
     expect(purgeBooksFromCustomShelves(shelves, [])).toBe(shelves);
     expect(purgeBooksFromCustomShelves(shelves, ["missing"])).toBe(shelves);
+  });
+
+  it("purges bookFolders on both manual and smart shelves while preserving folder definitions and tombstones", () => {
+    const dev = "00000000-0000-4000-8000-000000000001";
+    const liveFolder = "00000000-0000-4000-8000-000000000011";
+    const deletedFolder = "00000000-0000-4000-8000-000000000012";
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    const stamp = { counter: 5, deviceId: dev };
+    const folders = {
+      [liveFolder]: { name: { value: "科幻", stamp }, parentId: { value: null, stamp } },
+      [deletedFolder]: { name: { value: "已删", stamp }, parentId: { value: null, stamp }, deleted: stamp },
+    };
+    const shelves: CustomShelf[] = [
+      {
+        id: "m1",
+        name: "手选",
+        kind: "manual",
+        bookHashes: [hashA, hashB],
+        folders,
+        bookFolders: {
+          [hashA]: { value: liveFolder, stamp },
+          [hashB]: { value: liveFolder, stamp },
+        },
+        createdAtMs: 1,
+      },
+      {
+        id: "s1",
+        name: "智能",
+        kind: "smart",
+        rule: { favoritesOnly: true },
+        folders,
+        bookFolders: {
+          [hashA]: { value: liveFolder, stamp },
+        },
+        createdAtMs: 2,
+      },
+    ];
+
+    const purged = purgeBooksFromCustomShelves(shelves, [hashA]);
+    expect(purged[0].bookHashes).toEqual([hashB]);
+    expect(purged[0].bookFolders).toEqual({ [hashB]: { value: liveFolder, stamp } });
+    expect(purged[0].folders).toEqual(folders);
+    expect(purged[1].rule).toEqual({ favoritesOnly: true });
+    expect(purged[1].bookFolders).toBeUndefined();
+    expect(purged[1].folders).toEqual(folders);
+
+    storage();
+    saveCustomShelves(shelves);
+    purgeBooksFromStoredCustomShelves([hashA]);
+    const stored = loadCustomShelves();
+    expect(stored[0].bookHashes).toEqual([hashB]);
+    expect(stored[0].bookFolders).toEqual({ [hashB]: { value: liveFolder, stamp } });
+    expect(stored[0].folders).toEqual(folders);
+    expect(stored[1].bookFolders).toBeUndefined();
+    expect(stored[1].folders).toEqual(folders);
+    vi.unstubAllGlobals();
   });
 });
 
@@ -309,6 +389,103 @@ describe("custom shelf matching", () => {
     saveCustomShelves([{ id: s1, name: "旧", kind: "manual", bookHashes: [], createdAtMs: 1 }]);
     expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
     markLegacyCustomShelvesMigrated();
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+    expect(loadCustomShelves()).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("builds top-down folder and book placement commands while skipping tombstones and unknown hashes", () => {
+    const dev = "00000000-0000-4000-8000-000000000001";
+    const shelfId = "44444444-4444-4444-8444-444444444444";
+    const rootFolder = "55555555-5555-4555-8555-555555555551";
+    const childFolder = "55555555-5555-4555-8555-555555555552";
+    const deletedFolder = "55555555-5555-4555-8555-555555555553";
+    const promotedFolder = "55555555-5555-4555-8555-555555555554";
+    const h1 = "a".repeat(64);
+    const h2 = "b".repeat(64);
+    const unknown = "c".repeat(64);
+    const stamp = { counter: 1, deviceId: dev };
+
+    const cmds = buildRestoreCustomShelfFolderCommands(
+      {
+        id: shelfId,
+        name: "合集",
+        kind: "manual",
+        bookHashes: [h1, h2],
+        createdAtMs: 1_000,
+        folders: {
+          [childFolder]: { name: { value: "子夹", stamp }, parentId: { value: rootFolder, stamp } },
+          [rootFolder]: { name: { value: "根夹", stamp }, parentId: { value: null, stamp } },
+          [deletedFolder]: { name: { value: "已删", stamp }, parentId: { value: rootFolder, stamp }, deleted: stamp },
+          [promotedFolder]: { name: { value: "提升子夹", stamp }, parentId: { value: deletedFolder, stamp } },
+        },
+        bookFolders: {
+          [h1]: { value: childFolder, stamp },
+          [h2]: { value: deletedFolder, stamp },
+          [unknown]: { value: rootFolder, stamp },
+        },
+      },
+      shelfId,
+      undefined,
+      new Set([h1, h2]),
+    );
+
+    const creates = cmds.filter((c) => c.type === "createFolder");
+    expect(creates).toEqual([
+      { type: "createFolder", shelfId, folderId: rootFolder, name: "根夹", parentId: null },
+      { type: "createFolder", shelfId, folderId: childFolder, name: "子夹", parentId: rootFolder },
+      { type: "createFolder", shelfId, folderId: promotedFolder, name: "提升子夹", parentId: rootFolder },
+    ]);
+    const moves = cmds.filter((c) => c.type === "moveBooks");
+    expect(moves).toEqual([
+      { type: "moveBooks", shelfId, contentHashes: [h1], folderId: childFolder },
+      { type: "moveBooks", shelfId, contentHashes: [h2], folderId: rootFolder },
+    ]);
+  });
+
+  it("canonicalizes noncanonical legacy shelf IDs deterministically across retries and tracks pending backup restores", () => {
+    const h1 = "a".repeat(64);
+    const canonical = "11111111-1111-4111-8111-111111111111";
+    const legacyShelf: CustomShelf = {
+      id: "legacy-shelf-1",
+      name: "旧书架",
+      kind: "manual",
+      bookHashes: [h1],
+      createdAtMs: 100,
+    };
+
+    const cmd1 = buildUpsertCustomShelfCommand(legacyShelf);
+    const cmd2 = buildUpsertCustomShelfCommand(legacyShelf);
+    expect(validCanonicalUuid(cmd1.shelfId)).toBe(true);
+    expect(cmd2.shelfId).toBe(cmd1.shelfId);
+    expect(canonicalizeCustomShelfId("legacy-shelf-2")).not.toBe(cmd1.shelfId);
+    expect(canonicalizeCustomShelfId(canonical)).toBe(canonical);
+    expect(canonicalizeCustomShelfId(canonical.toUpperCase())).toBe(canonical);
+
+    const alreadyCanonical: CustomShelf[] = [
+      { id: canonical, name: "规范", kind: "manual", bookHashes: [], createdAtMs: 1 },
+    ];
+    expect(canonicalizeCustomShelves(alreadyCanonical)).toBe(alreadyCanonical);
+
+    const canonicalized = canonicalizeCustomShelves([
+      legacyShelf,
+      { id: canonical.toUpperCase(), name: "大写", kind: "smart", rule: {}, createdAtMs: 2 },
+    ]);
+    expect(canonicalized.map((s) => s.id)).toEqual([cmd1.shelfId, canonical]);
+    expect(canonicalizeCustomShelves(canonicalized)).toBe(canonicalized);
+
+    storage();
+    markLegacyCustomShelvesMigrated();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(false);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
+
+    saveCustomShelves(canonicalized);
+    markPendingCustomShelfBackupRestore();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(true);
+    expect(hasLegacyCustomShelvesToMigrate()).toBe(true);
+
+    markLegacyCustomShelvesMigrated();
+    expect(hasPendingCustomShelfBackupRestore()).toBe(false);
     expect(hasLegacyCustomShelvesToMigrate()).toBe(false);
     expect(loadCustomShelves()).toEqual([]);
     vi.unstubAllGlobals();

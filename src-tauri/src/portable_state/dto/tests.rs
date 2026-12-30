@@ -76,7 +76,7 @@ mod note_highlight_contract_tests {
         });
         let parsed = parse_portable_state_value(legacy).unwrap();
         assert_eq!(parsed.schema_version, 7);
-        assert_eq!(parsed.organization.schema_version, 3);
+        assert_eq!(parsed.organization.schema_version, 4);
         assert_eq!(parsed.organization.folders[folder].parent_id, None);
 
         let nested = json!({
@@ -89,22 +89,22 @@ mod note_highlight_contract_tests {
         });
         let parsed = parse_portable_state_value(nested).unwrap();
         assert_eq!(parsed.schema_version, 8);
-        assert_eq!(parsed.organization.schema_version, 3);
+        assert_eq!(parsed.organization.schema_version, 4);
         assert_eq!(parsed.organization.folders[folder].parent_id.as_ref().unwrap().value, None);
 
         let mut future_org = json!({
-            "schemaVersion":10,
+            "schemaVersion":12,
             "books":{},
-            "organization":{"schemaVersion":3,"folders":{},"books":{}}
+            "organization":{"schemaVersion":4,"folders":{},"books":{}}
         });
-        future_org["organization"]["schemaVersion"] = json!(4);
+        future_org["organization"]["schemaVersion"] = json!(5);
         assert!(parse_portable_state_value(future_org).is_err());
         let mut future_state = json!({
-            "schemaVersion":11,
+            "schemaVersion":12,
             "books":{},
-            "organization":{"schemaVersion":3,"folders":{},"books":{}}
+            "organization":{"schemaVersion":4,"folders":{},"books":{}}
         });
-        future_state["schemaVersion"] = json!(12);
+        future_state["schemaVersion"] = json!(13);
         assert!(parse_portable_state_value(future_state).is_err());
 
         // Custom shelves and readingActivity require PortableState v10.
@@ -184,8 +184,16 @@ mod note_highlight_contract_tests {
         });
         let parsed_v11 = parse_portable_state_value(v11.clone()).unwrap();
         assert_eq!(parsed_v11.schema_version, 11);
+        assert_eq!(parsed_v11.organization.schema_version, 4);
+        // Normalized org v4 writes portable schemaVersion 12; raw v3 org with review writes 11.
         assert_eq!(
             portable_schema_version(&parsed_v11.books, &parsed_v11.organization, &parsed_v11.reading_activity),
+            12
+        );
+        let mut v3_org = parsed_v11.organization.clone();
+        v3_org.schema_version = 3;
+        assert_eq!(
+            portable_schema_version(&parsed_v11.books, &v3_org, &parsed_v11.reading_activity),
             11
         );
         let mut v10_with_review = v11.clone();
@@ -196,6 +204,72 @@ mod note_highlight_contract_tests {
         v11_tombstone["books"]["a".repeat(64)]["review"]["value"] = json!(null);
         let parsed_tombstone = parse_portable_state_value(v11_tombstone).unwrap();
         assert!(parsed_tombstone.books[&"a".repeat(64)].review.as_ref().unwrap().value.is_none());
+
+        // PortableState v12 + org v4: custom-shelf folders/bookFolders require org v4 and state v12.
+        let v12 = json!({
+            "schemaVersion": 12,
+            "books": {},
+            "organization": {
+                "schemaVersion": 4,
+                "folders": {},
+                "books": {},
+                "shelves": {
+                    shelf: {
+                        "name": { "value": "名著", "stamp": { "deviceId": device, "counter": 1 } },
+                        "kind": { "value": "manual", "stamp": { "deviceId": device, "counter": 1 } },
+                        "createdAtMs": 1000,
+                        "folders": {
+                            folder: {
+                                "name": { "value": "子夹", "stamp": { "deviceId": device, "counter": 2 } },
+                                "parentId": { "value": null, "stamp": { "deviceId": device, "counter": 2 } }
+                            }
+                        },
+                        "bookFolders": {
+                            "a".repeat(64): { "value": folder, "stamp": { "deviceId": device, "counter": 3 } }
+                        }
+                    }
+                }
+            }
+        });
+        let parsed_v12 = parse_portable_state_value(v12.clone()).unwrap();
+        assert_eq!(parsed_v12.schema_version, 12);
+        assert_eq!(parsed_v12.organization.schema_version, 4);
+        assert!(parsed_v12.organization.has_custom_shelf_folders());
+
+        // Reject custom-shelf folders under portable schemaVersion < 12.
+        for old_state in [10, 11] {
+            let mut bad = v12.clone();
+            bad["schemaVersion"] = json!(old_state);
+            assert!(parse_portable_state_value(bad).is_err(), "accepted state v{old_state}");
+        }
+        // Reject custom-shelf folders/bookFolders keys under org schemaVersion < 4 (even empty maps).
+        for fields in [
+            json!({ "folders": {} }),
+            json!({ "bookFolders": {} }),
+            json!({ "folders": v12["organization"]["shelves"][shelf]["folders"] }),
+        ] {
+            let mut bad_v3 = json!({
+                "schemaVersion": 12,
+                "books": {},
+                "organization": {
+                    "schemaVersion": 3,
+                    "folders": {},
+                    "books": {},
+                    "shelves": {
+                        shelf: {
+                            "name": { "value": "名著", "stamp": { "deviceId": device, "counter": 1 } },
+                            "kind": { "value": "manual", "stamp": { "deviceId": device, "counter": 1 } },
+                            "createdAtMs": 1000
+                        }
+                    }
+                }
+            });
+            bad_v3["organization"]["shelves"][shelf]
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            assert!(parse_portable_state_value(bad_v3).is_err(), "accepted v3 shelf {fields}");
+        }
     }
 
     #[test]

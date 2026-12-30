@@ -447,10 +447,15 @@ fn validate_bucket(bucket: &ReadingActivityBucket) -> PortableResult<()> {
 pub(crate) fn portable_schema_version(
     books: &BTreeMap<String, PortableBook>, organization: &LibraryOrganization, reading_activity: &PortableReadingActivity,
 ) -> u64 {
+    if organization.schema_version == crate::library_organization::ORGANIZATION_SCHEMA_VERSION
+        || organization.has_custom_shelf_folders()
+    {
+        return 12;
+    }
     if books.values().any(|book| book.review.is_some()) {
         return 11;
     }
-    if organization.schema_version == crate::library_organization::ORGANIZATION_SCHEMA_VERSION
+    if organization.schema_version == crate::library_organization::ORGANIZATION_V3_SCHEMA_VERSION
         || !organization.shelves.is_empty() || !reading_activity.is_empty()
     {
         return 10;
@@ -462,7 +467,7 @@ pub(crate) fn portable_schema_version(
 }
 
 pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
-    if !(3..=11).contains(&state.schema_version) {
+    if !(3..=12).contains(&state.schema_version) {
         return Err(PortableError::invalid_data("invalid-data：不支持的 portable schemaVersion"));
     }
     if state.schema_version < source_schema_version(&state.books) {
@@ -473,6 +478,9 @@ pub fn validate_portable_state(state: &PortableStateV3) -> PortableResult<()> {
     }
     if state.schema_version < 11 && state.books.values().any(|book| book.review.is_some()) {
         return Err(PortableError::invalid_data("书籍评价数据需要 portable schemaVersion 11"));
+    }
+    if state.schema_version < 12 && state.organization.has_custom_shelf_folders() {
+        return Err(PortableError::invalid_data("自定义书架文件夹数据需要 portable schemaVersion 12"));
     }
     for (book_hash, book) in &state.books {
         if !valid_content_hash(book_hash) {

@@ -5,6 +5,7 @@ import { BOOKMARK_UNDO_MS } from "../../ui/useBookmarksAndNotes";
 import type { ShelfNotice } from "../../ui/useShelfLibrary";
 import type { useReaderAnnotations } from "../reader-runtime/useReaderAnnotations";
 import { useUiText } from "../../ui/localization/UiLanguageProvider";
+import { useRegisterReaderSnapshotBlocker } from "./ReaderStageShell";
 
 type ToastAnnotations = ReturnType<typeof useReaderAnnotations>["toastAnnotations"];
 
@@ -35,6 +36,16 @@ export const AppToastHost = memo(function AppToastHost({
     undoBookmarkRemoval,
     bookmarkToast,
   } = annotations;
+
+  const hasToastOverlay = Boolean(
+    shelfNotice ||
+    readerNotice ||
+    exitBackHint ||
+    (showNoteUndo && floatingDelete && floatingDeletedNote) ||
+    (bookmarkUndoToast && !showNoteUndo) ||
+    (bookmarkToast && !bookmarkToast.undo),
+  );
+  useRegisterReaderSnapshotBlocker(hasToastOverlay);
 
   return (
     <>

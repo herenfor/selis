@@ -67,7 +67,8 @@
   "shelfMain.search.mobile": "Search title or author",
   "shelfMain.search.clear": "Clear search",
   "shelfMain.search.clear.tip": "Clear search query",
-  "shelfMain.search.quick": "Search books (press /)",
+  "shelfMain.search.quick": "Search title or author…",
+  "shelfMain.search.quick.tip": "Search title or author (press /)",
   "shelfMain.search.quick.label": "Quick search books",
   "shelfMain.viewToggle": "Toggle view mode",
   "shelfMain.view.grid": "Grid View",
@@ -75,6 +76,7 @@
   "shelfMain.view.spatial": "Spatial Shelf",
   "shelfMain.batch.enter.tip": "Enable batch selection (delete, move, favorite)",
   "shelfMain.batch.enter": "Batch Select",
+  "shelfMain.batch.short": "Select",
   "shelfMain.nav": "Categories & sorting",
   "shelfMain.category.choose": "Choose category & status",
   "shelfMain.category.tabs": "Reading status filters",
@@ -245,5 +247,14 @@
   "shelfMain.customShelf.empty": "This shelf has no books yet",
   "shelfMain.customShelf.emptySmart": "No books match this shelf",
   "shelfMain.dock.shelf": "Shelf",
-  "shelfMain.dock.shelf.tip": "Add to a custom shelf"
+  "shelfMain.dock.shelf.tip": "Add to a custom shelf",
+  "shelfMain.sidebar.toggle": "Toggle sidebar",
+  "shelfMain.sidebar.myLibrary": "My Library",
+  "shelfMain.sidebar.allBooks": "All Books",
+  "shelfMain.sidebar.customShelves": "Custom Shelves",
+  "shelfMain.sidebar.spaces": "Spaces",
+  "shelfMain.sidebar.settings": "Settings",
+  "shelfMain.sidebar.newFolder": "New folder",
+  "shelfMain.sidebar.newShelf": "New shelf",
+  "shelfMain.search.open": "Search"
 }

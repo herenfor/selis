@@ -37,6 +37,7 @@ export interface ShelfDragControllerOptions {
   folderModalClosingRef?: RefObject<boolean>;
   activeFolderModalRef?: RefObject<{ folderId: string } | null>;
   organization: LibraryOrganization;
+  shelfId?: string | null;
   currentFolderId: string | null;
   mergeBlocked: boolean;
   entriesRef: RefObject<ShelfEntry[]>;
@@ -75,9 +76,8 @@ function measureScrollBounds(scroller: HTMLElement): CachedScrollBounds {
   const strip = scroller.querySelector<HTMLElement>(".shelf-drag-folder-strip");
   // 固定落点条入场时有向上的位移；缓存最终位置，避免下沿仍触发滚屏。
   const stripBottom = strip ? strip.offsetTop + strip.offsetHeight : null;
-  const head = scroller.querySelector(".shelf-head")?.getBoundingClientRect();
   const dock = document.querySelector(".shelf-floating-batch-dock")?.getBoundingClientRect();
-  const top = Math.max(rect.top, head ? head.bottom : rect.top, stripBottom ?? rect.top);
+  const top = Math.max(rect.top, stripBottom ?? rect.top);
   const bottom = Math.min(rect.bottom, dock ? dock.top : rect.bottom);
   return { top, bottom, stripBottom };
 }
@@ -89,6 +89,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     folderModalClosingRef,
     activeFolderModalRef,
     organization,
+    shelfId,
     currentFolderId,
     mergeBlocked,
     entriesRef,
@@ -180,7 +181,8 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     syncGhostTransform(dragPointRef.current.x, dragPointRef.current.y);
   }, [draggedEntry, syncGhostTransform]);
 
-  useEffect(() => {
+  // 与浮层同在提交阶段挂载 window 指针监听，消除直接触屏抬起拖动在首帧/高刷屏上的空窗。
+  useLayoutEffect(() => {
     if (!draggedEntry) return;
 
     // 根书架搜索结果也可包含已归类的书，页面所在层不一定是书的归属。
@@ -329,6 +331,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
         const hash = currentDragged.contentHash ?? currentDragged.id;
         await onApplyOrganizationRef.current?.({
           type: "moveBooks",
+          ...(shelfId ? { shelfId } : {}),
           folderId: currentTarget.type === "root" ? null : currentTarget.id,
           contentHashes: [hash],
         }).catch(() => { /* App 已用书架提示报告失败 */ });
@@ -372,6 +375,7 @@ export function useShelfDragController(options: ShelfDragControllerOptions): She
     mergeBlocked,
     onCloseFolderModal,
     organization,
+    shelfId,
     shelfViewRef,
     syncGhostTransform,
     updateDropTarget,

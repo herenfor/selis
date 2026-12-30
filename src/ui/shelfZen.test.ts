@@ -56,7 +56,7 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
       // 验证极速快速过滤框
       const quickFilter = dom.container.querySelector(".shelf-quick-filter-input") as HTMLInputElement;
       expect(quickFilter).not.toBeNull();
-      expect(quickFilter.getAttribute("placeholder")).toContain("快速搜书名... (按 / 键聚焦)");
+      expect(quickFilter.getAttribute("placeholder")).toContain("搜索书名或作者");
 
       // 验证视图切换按钮
       const viewToggles = dom.container.querySelectorAll(".shelf-view-toggle-btn");
@@ -223,16 +223,17 @@ describe("ShelfZen Packet 1 现代书架体验", () => {
     try {
       await dom.render(createElement(ShelfView, props));
 
-      // 验证各胶囊按钮计数
+      // 验证全部 6 种阅读状态平等直达且计数正确
       const capsules = Array.from(dom.container.querySelectorAll(".shelf-capsule-tab"));
-      expect(capsules.length).toBe(5);
+      expect(capsules.length).toBe(6);
 
       const texts = capsules.map((c) => c.textContent?.trim());
       expect(texts[0]).toContain("全部3");
       expect(texts[1]).toContain("正在读1");
       expect(texts[2]).toContain("未读1");
       expect(texts[3]).toContain("已读完1");
-      expect(texts[4]).toContain("收藏0");
+      expect(texts[4]).toContain("搁置0");
+      expect(texts[5]).toContain("收藏0");
 
       // 点击“正在读”胶囊
       await dom.click(capsules[1]);
@@ -574,7 +575,7 @@ describe("书架计数与最近在读补修", () => {
       await dom.render(createElement(ShelfView, props(entries)));
       const tabs = () => [...dom.container.querySelectorAll(".shelf-capsule-tab")];
       const counts = () => tabs().map(tab => tab.querySelector(".shelf-capsule-count")?.textContent);
-      expect(counts()).toEqual(["23", "21", "1", "1", "0"]);
+      expect(counts()).toEqual(["23", "21", "1", "1", "0", "0"]);
       await dom.click(tabs()[2]);
       expect([...dom.container.querySelectorAll(".shelf-card")].map(e => e.getAttribute("data-book-id"))).toEqual(["unread"]);
       await dom.click(dom.container.querySelector('[aria-label="列表视图"]')!);
@@ -583,7 +584,7 @@ describe("书架计数与最近在读补修", () => {
       expect(dom.container.querySelectorAll(".shelf-table-row[data-book-id]")).toHaveLength(21);
       await dom.render(createElement(ShelfView, props(entries.map(e => e.id === "pending-0"
         ? { ...e, progressPct: 25, progressPctPending: false } : e))));
-      expect(counts()).toEqual(["23", "21", "1", "1", "0"]);
+      expect(counts()).toEqual(["23", "21", "1", "1", "0", "0"]);
       await dom.click(tabs()[3]);
       expect([...dom.container.querySelectorAll(".shelf-table-row[data-book-id]")].map(e => e.getAttribute("data-book-id"))).toEqual(["finished"]);
     } finally { await dom.dispose(); }
@@ -717,5 +718,32 @@ describe("莫兰迪兜底封套对比度（Issue #48）", () => {
     // 书名（无透明度衰减）比作者更醒目
     expect(declarationsFor(shelf, ".morandi-title")).not.toContain("opacity");
     expect(Number(declarationsFor(shelf, ".morandi-title").match(/font-weight\s*:\s*(\d+)/)?.[1])).toBeGreaterThan(600);
+  });
+
+  it("筛选轨与路径栏层级高于 will-change 书架正文且低于固定顶栏，续读卡仅在更多在读弹出时抬升", () => {
+    const shelf = readShelfCss();
+    const rules = rulesOf(shelf);
+    const bodyFor = (selector: string) =>
+      rules.filter((rule) => rule.selector === selector).map((rule) => rule.body).join("\n");
+    const zOf = (selector: string) => Number(/z-index\s*:\s*(\d+)/.exec(bodyFor(selector))?.[1]);
+    const headZ = zOf(".shelf-head-zen");
+    const resumeZ = zOf(".shelf-resume-stage");
+    const navZ = zOf(".shelf-nav-rail");
+    const pathZ = zOf(".shelf-folder-path-bar");
+    const navOpenZ = zOf('.shelf-nav-rail:has([aria-expanded="true"], .ui-dropdown-surface, .shelf-select-pop)');
+    const pathOpenZ = zOf('.shelf-folder-path-bar:has([aria-expanded="true"], .ui-dropdown-surface)');
+    const resumeOpenZ = zOf('.shelf-resume-stage:has(.shelf-more-reading-btn[aria-expanded="true"], .shelf-more-reading-popover)');
+
+    expect(pathZ).toBeGreaterThan(5);
+    expect(navZ).toBeGreaterThan(pathZ);
+    expect(resumeZ).toBeGreaterThan(navZ);
+    expect(navOpenZ).toBeGreaterThan(resumeZ);
+    expect(pathOpenZ).toBeGreaterThan(resumeZ);
+    expect(resumeOpenZ).toBeGreaterThan(resumeZ);
+    expect(navOpenZ).toBeLessThan(headZ);
+    expect(pathOpenZ).toBeLessThan(headZ);
+    expect(resumeOpenZ).toBeLessThan(headZ);
+    // 禁止对续读卡使用泛化 [aria-expanded="true"]，否则隐藏态收起按钮会长期抬高层级
+    expect(bodyFor('.shelf-resume-stage:has([aria-expanded="true"], .shelf-more-reading-popover)')).toBe("");
   });
 });

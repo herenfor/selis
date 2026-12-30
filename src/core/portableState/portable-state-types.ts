@@ -1,6 +1,13 @@
 /** Shared reading-state DTOs; decode untrusted data with the strict parser. */
 import type { BookReviewValue } from "../bookReview/types";
-import type { LibraryOrganization, Register } from "../libraryOrganization";
+import {
+  ORGANIZATION_SCHEMA_VERSION,
+  ORGANIZATION_V2_SCHEMA_VERSION,
+  ORGANIZATION_V3_SCHEMA_VERSION,
+  hasCustomShelfFolders,
+  type LibraryOrganization,
+  type Register,
+} from "../libraryOrganization";
 import type { NoteColor, NoteStyle } from "../notes";
 import type { BuiltinTheme as Theme } from "../../config/customThemes";
 import type { Annotation, Version } from "./portable-register-core";
@@ -72,7 +79,7 @@ export type PortableReadingActivity = Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, ReadingActivityBucket>>>>>
 >;
 export type PortableStateV3 = {
-  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  readonly schemaVersion: 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   readonly books: Readonly<Record<string, PortableBook>>;
   readonly organization: LibraryOrganization;
   readonly preferences?: PortablePreferences;
@@ -83,25 +90,32 @@ export type PortableStateV3 = {
  * v4: TXT/comics; v5: FB2; v6: pure highlights and note style/color; v7:
  * MOBI/AZW3; v8: nested folder parent relations; v9: PDF; v10: custom shelves
  * (organization schema 3) and per-device reading activity G-Counter;
- * v11: portable per-book ratings & reviews.
+ * v11: portable per-book ratings & reviews; v12: custom-shelf nested folders
+ * and book placements (organization schema 4).
  */
 export function portableSchemaVersion(
   books: Readonly<Record<string, PortableBook>>,
   organization?: LibraryOrganization,
   readingActivity?: PortableReadingActivity,
-): 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 {
+): 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 {
+  if (
+    organization?.schemaVersion === ORGANIZATION_SCHEMA_VERSION ||
+    hasCustomShelfFolders(organization)
+  ) {
+    return 12;
+  }
   if (Object.values(books).some((book) => book.review !== undefined)) {
     return 11;
   }
   if (
-    organization?.schemaVersion === 3 ||
+    organization?.schemaVersion === ORGANIZATION_V3_SCHEMA_VERSION ||
     (organization?.shelves !== undefined && Object.keys(organization.shelves).length > 0) ||
     (readingActivity !== undefined && Object.keys(readingActivity).length > 0)
   ) {
     return 10;
   }
   if (Object.values(books).some(book => /\.pdf$/i.test(book.metadata.value.fileName))) return 9;
-  if (organization?.schemaVersion === 2) return 8;
+  if (organization?.schemaVersion === ORGANIZATION_V2_SCHEMA_VERSION) return 8;
   if (Object.values(books).some(book => /\.(?:mobi|azw3)$/i.test(book.metadata.value.fileName))) return 7;
   if (Object.values(books).some(book => Object.values(book.notes).some(annotation =>
     annotation.versions.some(({ value }) => value.content.trim() === "" || value.style !== undefined || value.color !== undefined)))) return 6;

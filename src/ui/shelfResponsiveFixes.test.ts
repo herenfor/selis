@@ -139,9 +139,10 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
 
       await dom.run(() => { expect(dismissTopLayer()).toBe(true); });
       expect(dom.container.querySelector(".shelf-settings-layer")?.className).toContain("is-closing");
-      // The phone settings page leaves as a page, on the page exit time.
+      // The phone settings page leaves as a page, on the page exit time, returning to prepared inert rest.
       await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, PAGE_CLOSE_MS + 20)));
-      expect(dom.container.querySelector(".shelf-settings-layer")).toBeNull();
+      expect(dom.container.querySelector(".shelf-settings-layer:not(.is-prepared)")).toBeNull();
+      expect(dom.container.querySelector('[role="dialog"]')).toBeNull();
       expect(dismissTopLayer()).toBe(false);
     } finally {
       await dom.dispose();
@@ -156,7 +157,9 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
         compact: false,
         touchUi: true,
       }));
-      await dom.click(dom.container.querySelector('[aria-label="设置"]') as HTMLElement);
+      const settingsTrigger = dom.container.querySelector('[data-sidebar-action="settings"], [aria-label="设置"]') as HTMLElement;
+      expect(settingsTrigger).not.toBeNull();
+      await dom.click(settingsTrigger);
       expect(dom.container.querySelector(".shelf-settings-layer.is-split")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-settings-split")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-settings-sheet")).toBeNull();
@@ -175,7 +178,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("触摸长按进入现有选择模式，不启动拖拽或开书", async () => {
+  it("触摸长按抬起后原地松手进入选择模式，不启动拖拽或开书", async () => {
     const dom = createReactDomHarness();
     const opened = vi.fn();
     const props = { ...makeProps([makeEntry("b1", "第一本"), makeEntry("b2", "第二本")]), onOpen: opened };
@@ -192,8 +195,19 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
           pointerType: "touch",
         }));
       });
-      await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 550)));
+      await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+      expect(card.dataset.press).toBe("lifted");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).toBeNull();
+      await dom.run(() => {
+        win.dispatchEvent(pointerEvent(win, "pointerup", {
+          button: 0,
+          clientX: 100,
+          clientY: 100,
+          pointerType: "touch",
+        }));
+      });
       expect(dom.container.querySelector(".shelf-view")?.classList.contains("selection-mode")).toBe(true);
+      expect(dom.container.querySelector(".shelf-drag-ghost")).toBeNull();
       expect(opened).not.toHaveBeenCalled();
     } finally {
       await dom.dispose();
@@ -239,43 +253,86 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("触摸拖书时顶部浮出全部文件夹落点，松手后收起", async () => {
+  it("根书架触摸拖书不浮出顶部落点条，文件夹内拖书时浮出根目录与上级文件夹落点并在松手后收起", async () => {
     const dom = createReactDomHarness();
+    const b1 = makeEntry("b1", "第一本");
+    const b2 = makeEntry("b2", "第二本");
     const organization = {
       ...emptyOrganization(),
-      folders: { f1: { name: { value: "轻小说", stamp: { counter: 1, deviceId: "test" } } } },
+      folders: {
+        f1: { name: { value: "轻小说", stamp: { counter: 1, deviceId: "test" } }, parentId: { value: null, stamp: { counter: 2, deviceId: "test" } } },
+        f2: { name: { value: "奇幻", stamp: { counter: 3, deviceId: "test" } }, parentId: { value: "f1", stamp: { counter: 4, deviceId: "test" } } },
+        f3: { name: { value: "科幻", stamp: { counter: 5, deviceId: "test" } }, parentId: { value: null, stamp: { counter: 6, deviceId: "test" } } },
+      },
+      books: {
+        [b2.contentHash!]: { folderId: { value: "f2", stamp: { counter: 7, deviceId: "test" } } },
+      },
     };
     try {
       dom.matchMedia((q) => q.includes("coarse"));
       await dom.render(createElement(ShelfView, {
-        ...makeProps([makeEntry("b1", "第一本"), makeEntry("b2", "第二本")]),
+        ...makeProps([b1, b2]),
         organization,
         compact: true,
+        touchUi: true,
       }));
-      const card = () => dom.container.querySelector('[data-book-id="b1"]') as HTMLElement;
-      const win = card().ownerDocument.defaultView as Window;
-      const longPress = async () => {
+      const card = (id: string) => dom.container.querySelector(`[data-book-id="${id}"]`) as HTMLElement;
+      const win = card("b1").ownerDocument.defaultView as Window;
+      const longPress = async (id: string) => {
         await dom.run(() => {
-          card().dispatchEvent(pointerEvent(win, "pointerdown", {
+          card(id).dispatchEvent(pointerEvent(win, "pointerdown", {
             button: 0, clientX: 100, clientY: 100, pointerType: "touch",
           }));
         });
         await dom.run(() => new Promise<void>((resolve) => setTimeout(resolve, 550)));
       };
-      await longPress();
+
+      // 根书架触摸拖书：只浮出跟手浮层，不显示顶部落点条。
+      await longPress("b1");
       await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
       expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
 
-      await longPress();
-      const chip = dom.container.querySelector('.shelf-drag-folder-strip [data-shelf-target="folder"]');
-      expect(chip?.getAttribute("data-folder-id")).toBe("f1");
-      expect(chip?.textContent).toContain("轻小说");
+      await longPress("b1");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
+      await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
+
+      // 进入二级文件夹 f2 后触摸拖书：浮出 shrink-wrap 的 .is-drag-out 落点条（仅含根目录 + 直接上级 f1），松手后收起。
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([b1, b2]),
+        organization,
+        scope: { type: "folder", folderId: "f2" },
+        compact: true,
+        touchUi: true,
+      }));
+      await longPress("b2");
+      expect(dom.container.querySelector(".shelf-drag-ghost")).not.toBeNull();
+      const strip = dom.container.querySelector(".shelf-drag-folder-strip.is-drag-out");
+      expect(strip).not.toBeNull();
+      const chips = [...strip!.querySelectorAll<HTMLElement>(".shelf-drag-folder-chip")];
+      expect(chips).toHaveLength(2);
+      expect(chips[0].getAttribute("data-shelf-target")).toBe("root");
+      expect(chips[0].textContent).toContain("书架根目录");
+      expect(chips[1].getAttribute("data-shelf-target")).toBe("folder");
+      expect(chips[1].getAttribute("data-folder-id")).toBe("f1");
+      expect(chips[1].textContent).toContain("轻小说");
+      expect(strip!.querySelector('[data-folder-id="f2"], [data-folder-id="f3"]')).toBeNull();
 
       await dom.run(() => { win.dispatchEvent(pointerEvent(win, "pointerup", { clientX: 100, clientY: 100 })); });
       expect(dom.container.querySelector(".shelf-drag-folder-strip")).toBeNull();
     } finally {
       await dom.dispose();
     }
+
+    const shelfCss = readShelfCss();
+    const stripBlock = shelfCss.slice(shelfCss.indexOf(".shelf-drag-folder-strip {"));
+    const baseStrip = stripBlock.slice(0, stripBlock.indexOf("}"));
+    expect(baseStrip).toContain("width: fit-content");
+    expect(baseStrip).toContain("max-width: calc(100% - 24px)");
+    expect(baseStrip).toContain("margin-inline: auto");
+    expect(baseStrip).toContain("box-sizing: border-box");
+    expect(baseStrip).toContain("top: calc(8px + max(var(--safe-top), var(--shelf-return-safe-top, 0px)))");
+    expect(shelfCss).toMatch(/\[data-touch-ui="true"\]\s+\.shelf-drag-folder-chip\s*\{[^}]*min-height:\s*40px/);
   });
 
   it("最高层书卡菜单先被同一个书架 Back 协调者关闭", async () => {
@@ -297,7 +354,7 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     }
   });
 
-  it("UI-2: 移动端紧凑模式简化重复入口、提供独立搜索行、分类单下拉与目录摘要", async () => {
+  it("UI-2: 移动端 M1-B 单行顶栏点按展开搜索、无框分类/分组/排序工具行与目录摘要", async () => {
     const dom = createReactDomHarness();
     const organization = {
       ...emptyOrganization(),
@@ -310,12 +367,18 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
         organization,
       }));
 
-      // 1. 移动端顶栏与搜索行
+      // 1. 移动端 M1-B 单行顶栏：常态无常驻搜索框，点按 🔍 在顶栏原地展开并可取消收起
       expect(dom.container.querySelector(".shelf-normal-bar-mobile")).not.toBeNull();
       expect(dom.container.querySelector(".shelf-view-toggle-group")).toBeNull();
+      expect(dom.container.querySelector(".shelf-search-row")).toBeNull();
+      const searchBtn = dom.container.querySelector(".shelf-mobile-search-btn") as HTMLButtonElement;
+      expect(searchBtn).not.toBeNull();
+      await dom.click(searchBtn);
       const searchInput = dom.container.querySelector(".shelf-search-row input") as HTMLInputElement;
       expect(searchInput).not.toBeNull();
       expect(searchInput.placeholder).toBe("搜书名或作者");
+      await dom.click(dom.container.querySelector(".shelf-mobile-search-cancel") as HTMLElement);
+      expect(dom.container.querySelector(".shelf-search-row")).toBeNull();
 
       // 2. 分类单下拉替代平铺胶囊
       expect(dom.container.querySelector(".shelf-capsule-tabs")).toBeNull();
@@ -352,11 +415,12 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
       expect(gridCards[0]?.classList.contains("shelf-folder-card")).toBe(true);
       expect(gridCards.some((card) => card.hasAttribute("data-book-id"))).toBe(true);
 
-      // 4. 外部右轨移除
+      // 4. 外部桌面右轨移除，手机无框排序与高级筛选并排在同一工具行
       expect(dom.container.querySelector(".shelf-nav-rail-right")).toBeNull();
+      expect(dom.container.querySelector(".shelf-mobile-sort-btn")).not.toBeNull();
 
       // 5. 视图、排序、密度在“筛选与排序”底部面板；批量选择在触屏上用长按，设置里不再重复
-      await dom.click(dom.container.querySelector(".shelf-search-row .shelf-filter-btn") as HTMLElement);
+      await dom.click(dom.container.querySelector(".shelf-nav-rail .shelf-filter-btn") as HTMLElement);
       const sheet = dom.container.querySelector(".shelf-filter-layer.is-sheet");
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("视图模式");
@@ -562,5 +626,93 @@ describe("第三步补修：书架触摸长按与子菜单 Back", () => {
     const filterInput = shelfZenCss.slice(shelfZenCss.indexOf(".shelf-quick-filter-input {"));
     expect(filterInput.slice(0, 160)).toContain("flex: 1 1 auto");
     expect(filterInput.slice(0, 160)).toContain("min-width: 0");
+  });
+
+  it("Polish #1: 手机分类与排序下拉菜单全部项统一渲染 .shelf-category-menu-glyph 对齐占位槽", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfView, {
+        ...makeProps([makeEntry("b1", "爱丽丝漫游仙境")]),
+        compact: true,
+      }));
+
+      // 1. 手机状态分类下拉（全部 / 正在读 / 未读 / 已读完 / 搁置 / 收藏）：全部 6 项必须携带固定宽度的 .shelf-category-menu-glyph
+      await dom.click(dom.container.querySelector(".shelf-category-dropdown-btn") as HTMLElement);
+      const catItems = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-category-popover-menu .shelf-category-menu-item")];
+      expect(catItems).toHaveLength(6);
+      for (const item of catItems) {
+        const glyph = item.querySelector<HTMLElement>(".shelf-category-menu-lead > .shelf-category-menu-glyph");
+        expect(glyph).not.toBeNull();
+        expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+      }
+      // 默认选中「全部」带勾选图标；未选中的 4 项普通状态为空占位槽；「收藏」带星标
+      expect(catItems[0].querySelector(".shelf-category-menu-glyph.is-check svg")).not.toBeNull();
+      for (const unselectedItem of catItems.slice(1, 5)) {
+        const spacer = unselectedItem.querySelector<HTMLElement>(".shelf-category-menu-glyph")!;
+        expect(spacer.classList.contains("is-check")).toBe(false);
+        expect(spacer.children).toHaveLength(0);
+      }
+      expect(catItems[5].querySelector(".shelf-category-menu-glyph svg")).not.toBeNull();
+
+      // 2. 手机排序下拉同样为所有未选项渲染对齐占位槽
+      await dom.click(dom.container.querySelector(".shelf-mobile-sort-btn") as HTMLElement);
+      const sortItems = [...dom.container.querySelectorAll<HTMLButtonElement>(".shelf-mobile-sort-popover .shelf-category-menu-item")];
+      expect(sortItems).toHaveLength(6);
+      for (const item of sortItems) {
+        const glyph = item.querySelector<HTMLElement>(".shelf-category-menu-lead > .shelf-category-menu-glyph");
+        expect(glyph).not.toBeNull();
+        expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+      }
+      expect(sortItems.filter((item) => item.querySelector(".shelf-category-menu-glyph.is-check svg") !== null)).toHaveLength(1);
+    } finally {
+      await dom.dispose();
+    }
+
+    const navCss = readFileSync(resolve(process.cwd(), "src/ui/shelfView/shelfNavAndPath.css"), "utf8");
+    const glyphStart = navCss.indexOf(".shelf-category-menu-glyph {");
+    const glyphBlock = navCss.slice(glyphStart, navCss.indexOf("}", glyphStart));
+    expect(glyphBlock).toContain("width: 15px");
+    expect(glyphBlock).toContain("height: 15px");
+    expect(glyphBlock).toContain("flex-shrink: 0");
+  });
+
+  it("Polish #2: 外观设置非列表卡片内的开关行左右齐平且无多余底线，列表卡片样式不受影响", async () => {
+    const dom = createReactDomHarness();
+    try {
+      await dom.render(createElement(ShelfSettingsPage, {
+        open: true,
+        presentation: "page",
+        initialSection: "appearance",
+        busy: false,
+        bookCount: 2,
+        theme: "light",
+        onThemeChange: vi.fn(),
+        onImportArchive: vi.fn(),
+        onExportArchive: vi.fn(),
+        onClose: vi.fn(),
+      }));
+
+      const appearanceCard = dom.container.querySelector<HTMLElement>(".shelf-settings-sheet.is-sub .shelf-settings-card:not(.is-list)");
+      expect(appearanceCard).not.toBeNull();
+      const reduceMotionRow = appearanceCard?.querySelector<HTMLElement>(":scope > label.shelf-settings-row.is-switch");
+      expect(reduceMotionRow).not.toBeNull();
+      expect(reduceMotionRow?.textContent).toContain("减少动效");
+      expect(appearanceCard?.querySelector(":scope > .shelf-settings-control")).not.toBeNull();
+    } finally {
+      await dom.dispose();
+    }
+
+    const settingsCss = readFileSync(resolve(process.cwd(), "src/ui/shelfSettings.css"), "utf8");
+    expect(settingsCss).toMatch(
+      /\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row,\s*\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row-wrap\s*>\s*\.shelf-settings-row\s*\{[^}]*padding:\s*0;[^}]*border-bottom:\s*0;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.shelf-settings-card:not\(\.is-list\)\s*>\s*\.shelf-settings-row-wrap\s*\{[^}]*border-bottom:\s*0;/,
+    );
+    // Ensure .is-list base row padding & divider remain intact
+    const baseRowStart = settingsCss.indexOf(".shelf-settings-row {");
+    const baseRowBlock = settingsCss.slice(baseRowStart, settingsCss.indexOf("}", baseRowStart));
+    expect(baseRowBlock).toContain("padding: 9px 14px");
+    expect(baseRowBlock).toContain("border-bottom:");
   });
 });

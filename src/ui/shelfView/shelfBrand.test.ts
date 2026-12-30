@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { createReactDomHarness } from "../../test/reactDomHarness";
 import { readShelfCss } from "../../test/readShelfCss";
-import { shouldHideShelfBrandTitle } from "./chrome";
+import { emptyOrganization } from "../libraryOrganization";
+import { ShelfView, type ShelfViewProps } from "../ShelfView";
+import { ShelfBrand, shouldHideShelfBrandTitle } from "./chrome";
 
 describe("ShelfBrand title fit (#60)", () => {
   it("hides the shelf name when remaining width is below one full-width CJK character", () => {
@@ -63,5 +67,82 @@ describe("ShelfBrand title fit (#60)", () => {
     const css = readShelfCss();
     expect(css).toContain('.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-brand-title');
     expect(css).toContain('.shelf-brand-zone-zen[data-title-hidden="true"] .shelf-space-switch > .shelf-svg-icon');
+  });
+
+  it("retains the top-left brand icon badge on mobile phone shelves with balanced 360px-430px proportions", async () => {
+    // 360px phone budget (204px brand zone, 64px fixed chrome: 26px badge + 10px pad + 14px chevron + 14px gaps) fits the title cleanly.
+    expect(shouldHideShelfBrandTitle({
+      availableZoneWidth: 204,
+      switchMaxWidth: 208.8,
+      fixedChromeWidth: 64,
+      fullWidthCharPx: 18,
+    })).toBe(false);
+    // Ultra-narrow split screen still gracefully collapses to icon-only.
+    expect(shouldHideShelfBrandTitle({
+      availableZoneWidth: 80,
+      fixedChromeWidth: 64,
+      fullWidthCharPx: 18,
+    })).toBe(true);
+
+    const dom = createReactDomHarness();
+    const baseShelfProps: ShelfViewProps = {
+      entries: [],
+      organization: emptyOrganization(),
+      busy: false,
+      compact: true,
+      theme: "light",
+      onThemeChange: () => {},
+      onOpen: () => {},
+      onImport: () => {},
+      onImportArchive: () => {},
+      onExportArchive: () => {},
+      onDelete: () => {},
+      onDeleteMany: () => {},
+    };
+    try {
+      // Library shelf in mobile compact top bar renders the brand icon badge.
+      await dom.render(createElement(ShelfView, baseShelfProps));
+      const mobileBadge = dom.container.querySelector(".shelf-normal-bar-mobile .shelf-logo-badge");
+      expect(mobileBadge).not.toBeNull();
+      expect(mobileBadge?.querySelector("svg.shelf-svg-icon.shelf-logo-svg")).not.toBeNull();
+
+      // Custom shelf & private shelf both keep .shelf-logo-badge with their respective icons.
+      await dom.render(createElement(
+        "div",
+        { className: "shelf-normal-bar-mobile" },
+        createElement(ShelfBrand, {
+          disabled: false,
+          customShelves: {
+            shelves: [{ id: "c1", name: "推理专架", kind: "manual", count: 4 }],
+            activeId: "c1",
+            onSelectLibrary: vi.fn(),
+            onSelectShelf: vi.fn(),
+          },
+        }),
+      ));
+      const customBadge = dom.container.querySelector(".shelf-normal-bar-mobile .shelf-logo-badge");
+      expect(customBadge?.querySelector("svg.shelf-svg-icon")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-brand-title")?.textContent).toBe("推理专架");
+
+      await dom.render(createElement(
+        "div",
+        { className: "shelf-normal-bar-mobile" },
+        createElement(ShelfBrand, {
+          disabled: false,
+          switcher: {
+            active: "private",
+            spaces: ["private"],
+            privateConfigured: true,
+            onSelect: vi.fn(),
+            onLock: vi.fn(),
+          },
+        }),
+      ));
+      const privateBadge = dom.container.querySelector(".shelf-normal-bar-mobile .shelf-logo-badge");
+      expect(privateBadge?.querySelector("svg.shelf-svg-icon.shelf-logo-svg")).not.toBeNull();
+      expect(dom.container.querySelector(".shelf-normal-bar-mobile .shelf-space-lock")).not.toBeNull();
+    } finally {
+      await dom.dispose();
+    }
   });
 });

@@ -136,5 +136,9 @@
   "shelfSettings.screenInsets.top": "Extra top inset",
   "shelfSettings.screenInsets.bottom": "Extra bottom inset",
   "shelfSettings.screenInsets.reset": "Reset",
-  "shelfSettings.screenInsets.detail": "Adds extra clearance on top of automatic system safe-area insets for both the shelf and reader to avoid notches, status bars, or navigation keys."
+  "shelfSettings.screenInsets.detail": "Adds extra clearance on top of automatic system safe-area insets for both the shelf and reader to avoid notches, status bars, or navigation keys.",
+  "shelfSettings.appearance.shelfStyle": "Bookshelf style",
+  "shelfSettings.appearance.shelfStyle.ledge": "Shelf ledge",
+  "shelfSettings.appearance.shelfStyle.gallery": "Minimal gallery",
+  "shelfSettings.appearance.shelfStyle.hint": "Switch between subtle physical shelf ledges and a clean minimal gallery"
 }

@@ -68,10 +68,13 @@ impl Session {
 }
 
 pub(super) fn exclude_books(view: &mut PortableStateV3, hashes: &BTreeSet<String>) -> bool {
-    let before = (view.books.len(), view.organization.books.len());
+    if hashes.is_empty() {
+        return false;
+    }
+    let before = view.books.len();
     view.books.retain(|hash, _| !hashes.contains(hash));
-    view.organization.books.retain(|hash, _| !hashes.contains(hash));
-    before != (view.books.len(), view.organization.books.len())
+    let organization_changed = view.organization.retain_books(|hash| !hashes.contains(hash));
+    organization_changed || before != view.books.len()
 }
 
 #[derive(Clone)]
@@ -110,16 +113,26 @@ fn version(json: &[u8]) -> Result<()> {
     #[serde(rename_all = "camelCase")]
     struct StateHeader {
         schema_version: u64,
+        #[serde(default)]
+        organization: Option<OrgHeader>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OrgHeader {
+        schema_version: u64,
     }
     let header: Header =
         serde_json::from_slice(json).map_err(|_| Failure::new(FailureCode::LocalStateInvalid))?;
     if header.schema_version > VERSION {
         return Err(Failure::new(FailureCode::UnsupportedLocalVersion));
     }
-    if header
-        .remote_view
-        .is_some_and(|state| state.schema_version > super::STATE_VERSION)
-    {
+    if header.remote_view.is_some_and(|state| {
+        state.schema_version > super::STATE_VERSION
+            || state.organization.is_some_and(|org| {
+                org.schema_version
+                    > u64::from(crate::library_organization::ORGANIZATION_SCHEMA_VERSION)
+            })
+    }) {
         return Err(Failure::new(FailureCode::UnsupportedLocalVersion));
     }
     if header.schema_version != VERSION {

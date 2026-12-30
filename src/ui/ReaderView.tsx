@@ -2,7 +2,7 @@ import "./styles/readerStage.css";
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Book } from "../core/types";
 import { nextLinearIndex } from "../core/book";
-import { effectivePageProgression, normalizeTurnAnimation } from "../render/settings";
+import { effectivePageProgression, isOverlayMotion, normalizeTurnAnimation } from "../render/settings";
 import { DEFAULT_PAGE_GAP_PX, resolveLegacyPagedGeometry } from "../render/pageLayout";
 import { buildLayoutIdentityKey } from "../features/reader-chrome/settingsUpdatePolicy";
 import {
@@ -47,6 +47,7 @@ import {
   type ReaderViewProps,
 } from "./readerView/types";
 import { PagedReaderView } from "./readerView/PagedReaderView";
+import { isOverlayPairWindowMode } from "./readerView/presentationWarmupPlanner";
 import { usePresentationLayerSeam, type LayerSeamEntry } from "./readerView/usePresentationLayerSeam";
 
 export {
@@ -120,8 +121,10 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
 
   const layerSeam = useRef<LayerSeamEntry<typeof navigationEpoch> | null>(null);
   const deferredReplan = useRef(false);
+  const budgetCollapsedRef = useRef(false);
   const latestPropsRef = useRef(props);
   latestPropsRef.current = props;
+  if (!props.server.mediaCacheBudgetExceeded) budgetCollapsedRef.current = false;
 
   const presentationInput = useMemo<NonNullable<ReaderViewProps["presentationInput"]>>(
     () => ({
@@ -129,6 +132,9 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
         if (layerSeam.current) {
           movingDirection.current = direction;
           return;
+        }
+        if (hostIntent.current.pendingDirection === -direction) {
+          hostIntent.current.clear();
         }
         if (warmDirection.current === direction) return;
         warmDirection.current = direction;
@@ -232,7 +238,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
   const seamTurnPossible =
     props.settings.preloadNextChapter === true &&
     props.settings.seamlessChapterTurn === true &&
-    (seamTurnAnimation === "slide" || seamTurnAnimation === "cover") &&
+    (seamTurnAnimation === "slide" || isOverlayMotion(seamTurnAnimation)) &&
     !prefersReducedMotion();
 
   const bumpClassified = useCallback(() => {
@@ -285,7 +291,9 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     [bumpClassified],
   );
 
-  const immediateOnly = seamTurnAnimation === "cover" || props.server.mediaCacheBudgetExceeded;
+  const immediateOnly = isOverlayMotion(seamTurnAnimation) || props.server.mediaCacheBudgetExceeded;
+  const overlayPairWindow =
+    isOverlayPairWindowMode(seamTurnAnimation) && spreadsShown && !props.server.mediaCacheBudgetExceeded;
   const runDirection = immediateOnly || !spreadsShown ? 0 : warmDirection.current;
   const nextLinearAfterCurrent = nextLinearIndex(props.book, pair?.right ?? pair?.left ?? props.spineIndex, 1);
   const frontRunNeeded = pair !== null || (nextLinearAfterCurrent >= 0 && imageSpreads.peek(nextLinearAfterCurrent) !== null);
@@ -331,6 +339,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
           key: incoming ? incoming.key : pagedLayerKey.current,
           warmDirection: props.server.mediaCacheBudgetExceeded ? 0 : warmDirection.current,
           immediateOnly,
+          overlayPairWindow,
           previous: previousPlan?.layers,
           run: frontRun ? { units: frontRun.units, waitingFor: frontRun.waitingFor } : undefined,
           spineIndex: previousPlan ? committed.current.layers.get(pagedLayerKey.current) ?? -1 : -1,
@@ -349,6 +358,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     pair,
     exitIndex: plan?.exitIndex ?? -1,
     lookaheadIndex,
+    extraClassifyIndices: plan?.extraClassifyIndices,
     navigation: navigationEpoch,
     frontRunWaiting,
     revision: classifiedTick,
@@ -387,6 +397,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
     props,
     ref,
     stackOn,
+    spreadsShown,
     plan,
     pair,
     imageSpreads,
@@ -443,6 +454,13 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
           }
           if (!main) {
             traceHandoff?.({ event: "target-ready", chapter: props.spineIndex, target: layer.spineIndex });
+            if (latestPropsRef.current.server.mediaCacheBudgetExceeded && !budgetCollapsedRef.current) {
+              budgetCollapsedRef.current = true;
+              bumpClassified();
+            }
+            queueMicrotask(() => {
+              if (currentEpoch.current === navigationEpoch) stack.onStandbyReady(layer.key);
+            });
             return;
           }
           traceHandoff?.({ event: "chapter-commit", chapter: props.spineIndex });
@@ -458,7 +476,7 @@ export const ReaderView = forwardRef<ReaderHandle, ReaderViewProps>(function Rea
             {...routedProps}
             ref={stack.handleRefFor(layer.key)}
             idleGate={idleGate}
-            onChapterLeaves={seamTurnAnimation === "slide" ? onChapterLeaves : undefined}
+            onChapterLeaves={seamTurnPossible ? onChapterLeaves : undefined}
             onFlowProgression={main ? onFlowProgression : undefined}
             seamTargetEligible={seamTargetEligible}
             chapterFillKind={chapterFillKind}

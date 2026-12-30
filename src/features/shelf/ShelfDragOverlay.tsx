@@ -19,11 +19,8 @@ export interface ShelfDragOverlayProps {
   draggedEntry: ShelfEntry | null;
   dropTarget: ShelfDropTarget;
   ghostRef: RefObject<HTMLDivElement>;
-  coarsePointer: boolean;
-  showFolderStrip: boolean;
   currentFolderId: string | null;
   parentFolder: DragFolder | null;
-  activeFolders: readonly DragFolder[];
   thumbnailProvider: ThumbnailProvider;
 }
 
@@ -31,18 +28,14 @@ export const ShelfDragOverlay = memo(function ShelfDragOverlay({
   draggedEntry,
   dropTarget,
   ghostRef,
-  coarsePointer,
-  showFolderStrip,
   currentFolderId,
   parentFolder,
-  activeFolders,
   thumbnailProvider,
 }: ShelfDragOverlayProps) {
   const { t } = useUiText();
   if (!draggedEntry) return null;
 
   const inFolder = currentFolderId !== null;
-  const folders = inFolder ? (parentFolder ? [parentFolder] : []) : activeFolders;
 
   return (
     <>
@@ -52,37 +45,34 @@ export const ShelfDragOverlay = memo(function ShelfDragOverlay({
         aria-hidden="true"
       />
 
-      {/* 文件夹内始终提供移出落点；根书架沿用触屏文件夹列表。 */}
-      {(inFolder || (coarsePointer && showFolderStrip && activeFolders.length > 0)) && (
+      {/* 仅在文件夹内拖书时显示顶部移出落点条（固定 1–2 项：书架根目录 + 可选直接上级文件夹）。 */}
+      {inFolder && (
         <div
-          className={`shelf-drag-folder-strip${inFolder ? " is-drag-out" : ""}`}
+          className="shelf-drag-folder-strip is-drag-out"
           role="list"
-          aria-label={t(inFolder ? "shelfMain.drag.outStrip" : "shelfMain.drag.strip")}
+          aria-label={t("shelfMain.drag.outStrip")}
         >
-          <span className="shelf-drag-folder-strip-label">{t(inFolder ? "shelfMain.drag.outLabel" : "shelfMain.drag.stripLabel")}</span>
+          <span className="shelf-drag-folder-strip-label">{t("shelfMain.drag.outLabel")}</span>
           <div className="shelf-drag-folder-strip-items">
-            {inFolder && (
+            <div
+              role="listitem"
+              className={`shelf-drag-folder-chip${dropTarget?.type === "root" ? " is-over" : ""}`}
+              data-shelf-target="root"
+            >
+              <BookLogoIcon />
+              <span>{t("shelfMain.drag.root")}</span>
+            </div>
+            {parentFolder && (
               <div
                 role="listitem"
-                className={`shelf-drag-folder-chip${dropTarget?.type === "root" ? " is-over" : ""}`}
-                data-shelf-target="root"
-              >
-                <BookLogoIcon />
-                <span>{t("shelfMain.drag.root")}</span>
-              </div>
-            )}
-            {folders.map((folder) => (
-              <div
-                key={folder.id}
-                role="listitem"
-                className={`shelf-drag-folder-chip${dropTarget?.type === "folder" && dropTarget.id === folder.id ? " is-over" : ""}`}
+                className={`shelf-drag-folder-chip${dropTarget?.type === "folder" && dropTarget.id === parentFolder.id ? " is-over" : ""}`}
                 data-shelf-target="folder"
-                data-folder-id={folder.id}
+                data-folder-id={parentFolder.id}
               >
                 <FolderIcon />
-                <span>{folder.name}</span>
+                <span>{parentFolder.name}</span>
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}

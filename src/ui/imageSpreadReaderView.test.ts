@@ -324,8 +324,8 @@ it("routes blank-leaf, gutter and outer taps through their own surfaces without 
     props.onRequestChapter.mockClear();
     await touch("touchstart", 850);
     await touch("touchmove", 750);
-    // P1-01: 横向死区（5px）锁定后扣除死区偏移，rawDx=-100 -> previewDx=-95。
-    expect(previewSwipe).toHaveBeenCalledWith(-95);
+    // 横向死区在 24px 内渐消归零，rawDx=-100 直接 1:1 映射为 previewDx=-100。
+    expect(previewSwipe).toHaveBeenCalledWith(-100);
     await touch("touchend", 750);
     await compatClick(750);
     expect(props.onRequestChapter).toHaveBeenCalledExactlyOnceWith(2, undefined);

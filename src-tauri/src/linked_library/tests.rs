@@ -674,7 +674,7 @@
         assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
         // An unknown schema version is corrupt data, not an empty organization.
         let wrong_version = format!(
-            r#"{{"deviceId":"{TEST_DEVICE_ID}","counter":0,"state":{{"schemaVersion":4,"folders":{{}},"books":{{}}}}}}"#
+            r#"{{"deviceId":"{TEST_DEVICE_ID}","counter":0,"state":{{"schemaVersion":5,"folders":{{}},"books":{{}}}}}}"#
         );
         fs::write(&path, &wrong_version).unwrap();
         assert!(load_organization_file(&path).is_err());
@@ -2050,6 +2050,16 @@
                     device_id: TEST_DEVICE_ID.to_string(),
                 },
             });
+        let shelf_id = "22222222-2222-4222-8222-222222222222";
+        let stamp = serde_json::json!({"counter": 4, "deviceId": TEST_DEVICE_ID});
+        let shelf = serde_json::from_value(serde_json::json!({
+            "name": {"value": "Shelf", "stamp": stamp},
+            "kind": {"value": "manual", "stamp": stamp},
+            "books": {(hash.clone()): {"value": true, "stamp": stamp}},
+            "folders": {folder_id: {"name": {"value": "Folder", "stamp": stamp}}},
+            "bookFolders": {(hash.clone()): {"value": folder_id, "stamp": stamp}}
+        })).unwrap();
+        organization.state.shelves.insert(shelf_id.into(), shelf);
         let organization_path = root.join("library-organization.json");
         save_organization_file(&organization_path, &organization).unwrap();
 
@@ -2084,6 +2094,9 @@
         assert!(load_records_at(&root).unwrap().is_empty());
         assert!(load_bindings_at(&root).unwrap().is_empty());
         organization.state.books.remove(&hash);
+        let shelf = organization.state.shelves.get_mut(shelf_id).unwrap();
+        shelf.books.remove(&hash);
+        shelf.book_folders.remove(&hash);
         assert_eq!(
             load_organization_file(&organization_path).unwrap(),
             Some(organization)

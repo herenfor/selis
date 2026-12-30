@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import "./shelfVerticalScrollbar.css";
 
 const IDLE_HIDE_MS = 1400;
@@ -81,14 +81,14 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
   const hoveredRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
 
-  const clearHideTimer = () => {
+  const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const scheduleHide = () => {
+  const scheduleHide = useCallback(() => {
     clearHideTimer();
     if (hoveredRef.current || dragRef.current) return;
     hideTimerRef.current = window.setTimeout(() => {
@@ -98,7 +98,29 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
         delete track.dataset.visible;
       }
     }, IDLE_HIDE_MS);
-  };
+  }, [clearHideTimer]);
+
+  const endDrag = useCallback((pointerId?: number, options?: { scheduleIdleHide?: boolean; track?: HTMLDivElement | null }) => {
+    const drag = dragRef.current;
+    const track = options?.track ?? trackRef.current;
+    if (drag) {
+      if (pointerId !== undefined && drag.pointerId !== pointerId) return;
+      dragRef.current = null;
+      if (track) {
+        delete track.dataset.dragging;
+        try {
+          if (track.hasPointerCapture?.(drag.pointerId)) track.releasePointerCapture(drag.pointerId);
+        } catch {
+          /* noop */
+        }
+      }
+      if (options?.scheduleIdleHide !== false) scheduleHide();
+      return;
+    }
+    if (pointerId === undefined && track) {
+      delete track.dataset.dragging;
+    }
+  }, [scheduleHide]);
 
   useEffect(() => {
     if (hidden) return;
@@ -108,7 +130,6 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
     if (!container || !track || !thumb) return;
 
     let rafId = 0;
-    let observedHeader: HTMLElement | null = null;
     let observedContent: HTMLElement | null = null;
 
     const resizeObserver = typeof ResizeObserver !== "undefined"
@@ -117,12 +138,6 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
 
     const rebindObserved = () => {
       if (!resizeObserver) return;
-      const nextHeader = container.querySelector<HTMLElement>(".shelf-head-zen, .shelf-zen-header");
-      if (nextHeader !== observedHeader) {
-        if (observedHeader) resizeObserver.unobserve(observedHeader);
-        if (nextHeader) resizeObserver.observe(nextHeader);
-        observedHeader = nextHeader;
-      }
       const nextContent = container.querySelector<HTMLElement>(".shelf-book-prefix, .shelf-table-view");
       if (nextContent !== observedContent) {
         if (observedContent) resizeObserver.unobserve(observedContent);
@@ -134,12 +149,12 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
     const sync = () => {
       rafId = 0;
       rebindObserved();
-      const topInset = observedHeader
-        ? Math.max(TRACK_TOP_GAP_PX, Math.round(observedHeader.offsetHeight + TRACK_TOP_GAP_PX))
-        : TRACK_TOP_GAP_PX;
+      // 顶栏（.shelf-head-zen）与选页条（.shelf-tab-pick）位于 .shelf-view 上方兄弟位置，
+      // 直接以 container.offsetTop + TRACK_TOP_GAP_PX 避开上方固定条，绝不叠压顶栏按钮。
+      const topInset = Math.max(TRACK_TOP_GAP_PX, Math.round((container.offsetTop || 0) + TRACK_TOP_GAP_PX));
       track.style.setProperty("--shelf-sb-top", `${topInset}px`);
 
-      const trackHeight = track.clientHeight || Math.max(0, container.clientHeight - topInset - 8);
+      const trackHeight = track.clientHeight || Math.max(0, container.clientHeight - TRACK_TOP_GAP_PX - 8);
       const next = computeScrollbarMetrics({
         scrollTop: container.scrollTop,
         scrollHeight: container.scrollHeight,
@@ -192,6 +207,7 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
 
     resizeObserver?.observe(container);
     sync();
+    if (track.dataset.visible === "true") scheduleHide();
     container.addEventListener("scroll", onScroll, { passive: true });
     track.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("resize", scheduleSync);
@@ -206,22 +222,26 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
 
     return () => {
       if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      endDrag(undefined, { scheduleIdleHide: false, track });
       clearHideTimer();
-      dragRef.current = null;
       hoveredRef.current = false;
+      delete track.dataset.hovered;
       container.removeEventListener("scroll", onScroll);
       track.removeEventListener("wheel", onWheel);
       window.removeEventListener("resize", scheduleSync);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, [containerRef, hidden, layoutKey]);
+  }, [clearHideTimer, containerRef, endDrag, hidden, layoutKey, scheduleHide]);
 
   if (hidden) return null;
 
   const beginDrag = (pointerId: number, startClientY: number, startThumbTop: number) => {
     const track = trackRef.current;
     if (!track) return;
+    if (dragRef.current && dragRef.current.pointerId !== pointerId) {
+      endDrag(dragRef.current.pointerId, { scheduleIdleHide: false });
+    }
     dragRef.current = { pointerId, startClientY, startThumbTop };
     track.dataset.dragging = "true";
     track.dataset.visible = "true";
@@ -231,22 +251,6 @@ export function ShelfVerticalScrollbar({ containerRef, hidden = false, layoutKey
     } catch {
       /* Synthetic pointer events in tests may not support capture */
     }
-  };
-
-  const endDrag = (pointerId: number) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== pointerId) return;
-    dragRef.current = null;
-    const track = trackRef.current;
-    if (track) {
-      delete track.dataset.dragging;
-      try {
-        if (track.hasPointerCapture?.(pointerId)) track.releasePointerCapture(pointerId);
-      } catch {
-        /* noop */
-      }
-    }
-    scheduleHide();
   };
 
   const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {

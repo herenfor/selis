@@ -80,4 +80,28 @@ describe("shelf filter helpers", () => {
     expect(compact.map((chip) => chip.label)).toEqual(["作者 120", "日语"]);
     expect(shelfFilterChips(EMPTY_SHELF_FILTERS, facets, t, false)).toEqual([]);
   });
+
+  it("retains real facets inert while prepared and activates dialog role on open", async () => {
+    const dom = createReactDomHarness();
+    const book = entry("a", "Author A");
+    const facets = buildShelfFilterFacets([book]);
+    try {
+      await dom.render(createElement(ShelfFilterPanel, {
+        open: false, prepared: true, presentation: "sheet", matchingCount: 1, facets,
+        filters: EMPTY_SHELF_FILTERS, onFiltersChange() {}, onClose() {},
+      }));
+      const layer = dom.container.querySelector(".shelf-filter-layer");
+      expect(layer?.className).toContain("is-prepared");
+      expect(layer?.getAttribute("aria-hidden")).toBe("true");
+      expect(dom.container.querySelector('[role="dialog"]')).toBeNull();
+      expect(dom.container.querySelectorAll(".shelf-filter-value").length).toBeGreaterThan(0);
+
+      await dom.render(createElement(ShelfFilterPanel, {
+        open: true, prepared: true, presentation: "sheet", matchingCount: 1, facets,
+        filters: EMPTY_SHELF_FILTERS, onFiltersChange() {}, onClose() {},
+      }));
+      expect(dom.container.querySelector(".shelf-filter-layer")?.className).not.toContain("is-prepared");
+      expect(dom.container.querySelector('[role="dialog"]')).not.toBeNull();
+    } finally { await dom.dispose(); }
+  });
 });

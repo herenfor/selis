@@ -5,10 +5,14 @@ import type { Direction as MotionDirection } from "../pageMotion";
 import { TransformPageMotion } from "../transformPageMotion";
 import type { MotionCompanion, PageMotionSurfaceDriver } from "../transformPageMotion";
 import { CoverPageMotion } from "../coverPageMotion";
+import { BookFlipPageMotion } from "../bookFlipPageMotion";
+import { CurlPageMotion, type ChapterSeamCurlSheet } from "../curlPageMotion";
+import type { CurlPageSource } from "../readerViewportSnapshot";
+import type { PageCompanion } from "../chapterJoin";
 import { MotionWindowIdleLease } from "../motionWindowIdleLease";
 import { chooseNativeSwipeOwner, planPagedStep, readSnapPosition } from "../nativeSnapPosition";
 import type { PagedStepPlan, SnapPosition } from "../nativeSnapPosition";
-import type { ReaderSettings } from "../settings";
+import type { OverlayMotion, ReaderSettings } from "../settings";
 import type { PagedSwipeHandlers } from "../pagedSwipe";
 import { spreadStart } from "../pagedSpread";
 import type { PagedViewportPort, SpreadGeometry, SpreadLayout } from "../pagedSpread";
@@ -16,6 +20,8 @@ import type { SpreadReadingArea } from "../spreadReadingArea";
 import type { VerticalWritingMode } from "../basicVertical";
 import type { ChapterMediaPlayback } from "../mediaPlayback";
 import { NATIVE_SNAP_SETTLE_MS, type ChapterState, type LoadOptions } from "./helpers";
+
+export type TurnMotionMode = "none" | "slide" | OverlayMotion;
 
 export interface ActivePageMotionEntry {
   session: PageMotionSession;
@@ -31,6 +37,7 @@ export interface NativeSnapAndMotionHost {
   contentDoc: Document | null;
   disposed: boolean;
   isDisplayReady: boolean;
+  getCurrentPath(): string;
   readonly scrollMode: boolean;
   settings: ReaderSettings;
   pagedSwipe?: PagedSwipeHandlers;
@@ -66,7 +73,9 @@ export interface NativeSnapAndMotionHost {
   adoptedPageUncommitted: boolean;
 
   slideMotionWanted: boolean;
-  coverMotionWanted: boolean;
+  overlayMotion: OverlayMotion | null;
+  snapshotBlocked: boolean;
+  hasPhotoBackground: boolean;
   motionWindowForeground: boolean;
   pageMotion: ActivePageMotionEntry | null;
   pageMotionUnsupportedKey: string;
@@ -74,7 +83,9 @@ export interface NativeSnapAndMotionHost {
   pageMotionLivePage: number | null;
   pageMotionPendingChapter: MotionDirection | null;
   pageMotionChapterHandler: ((direction: MotionDirection) => void) | null;
-  motionCompanions: readonly { element: HTMLElement; page: number }[];
+  motionCompanions: readonly PageCompanion[];
+  curlSourceId?: number;
+  curlPaintRevision?: number;
 
   readPagedScroll(): number;
   writePagedScroll(value: number): void;
@@ -257,8 +268,8 @@ export function nativeSnapOffsets(host: NativeSnapAndMotionHost): number[] {
   const key =
     `${host.flowProgression}:${host.verticalLayoutGeneration}:` +
     (layout
-      ? `s:${count}:${layout.requiredScrollWidth}:${count > 0 ? spreadStart(layout, count - 1) : 0}`
-      : `p:${count}:${step}`);
+      ? `s:${layout.geometry.columns}:${count}:${layout.requiredScrollWidth}:${count > 0 ? spreadStart(layout, count - 1) : 0}`
+      : `p:${host.effectiveColumns}:${count}:${step}`);
   const cached = host.snapOffsetsCache;
   if (cached && cached.key === key) return cached.offsets;
   const offsets: number[] = [];
@@ -432,7 +443,7 @@ export function motionWindowExposesNeighborColumn(host: NativeSnapAndMotionHost)
 }
 
 export function isPageMotionAvailable(host: NativeSnapAndMotionHost): boolean {
-  const wanted = host.slideMotionWanted || host.coverMotionWanted;
+  const wanted = host.slideMotionWanted || host.overlayMotion;
   return Boolean(
     host.motionWindowForeground &&
       wanted &&
@@ -440,9 +451,8 @@ export function isPageMotionAvailable(host: NativeSnapAndMotionHost): boolean {
       !host.scrollMode &&
       !host.disposed &&
       host.pageMotionCapable() &&
-      (!host.coverMotionWanted || CoverPageMotion.supported(host.viewer)) &&
       host.pageMotionUnsupportedKey !== host.snapOffsetsCache?.key &&
-      (host.coverMotionWanted || !motionWindowExposesNeighborColumn(host)),
+      (host.overlayMotion || !motionWindowExposesNeighborColumn(host)),
   );
 }
 
@@ -476,13 +486,16 @@ export function haltPageMotion(host: NativeSnapAndMotionHost): void {
     return;
   }
   const sample = motion.session.halt();
-  const position = sample?.position ?? motion.driver.read().position;
+  const rawPosition = sample?.position ?? motion.driver.read().position;
+  const offsets = host.nativeSnapOffsets();
+  const snapped = readSnapPosition(offsets, rawPosition);
+  const position = snapped ? offsets[snapped.page] : rawPosition;
   motion.driver.settleTo(position);
   host.syncExpectedPagedScroll();
   host.pageMotionPendingChapter = null;
   if (host.pageMotionLivePage !== null) host.adoptedPageUncommitted = true;
   host.pageMotionLivePage = null;
-  host.metrics.currentPage = readSnapPosition(host.nativeSnapOffsets(), position)?.page ?? host.metrics.currentPage;
+  host.metrics.currentPage = snapped?.page ?? host.metrics.currentPage;
   host.syncPageBackgroundSafe();
 }
 
@@ -493,27 +506,42 @@ export function disposePageMotion(host: NativeSnapAndMotionHost): void {
   host.pageMotion = null;
 }
 
-export function setNativeSnapPaging(host: NativeSnapAndMotionHost, enabled: boolean): void {
-  host.slideMotionWanted = enabled;
-  if (!enabled && !host.coverMotionWanted) host.disposePageMotion();
-  host.nativeSnapEnabled = enabled;
-  syncNativeSnapViewer(host);
-  if (enabled && host.isDisplayReady) host.prepareMotion();
-}
-
-export function setCoverPaging(host: NativeSnapAndMotionHost, enabled: boolean): void {
-  if (host.coverMotionWanted === enabled) return;
-  host.coverMotionWanted = enabled;
-  if (enabled) {
-    host.slideMotionWanted = false;
-    host.nativeSnapEnabled = false;
-    syncNativeSnapViewer(host);
-    host.disposePageMotion();
-    if (host.isDisplayReady) host.prepareMotion();
+export function setTurnMotion(host: NativeSnapAndMotionHost, mode: TurnMotionMode): void {
+  const nextSlide = mode === "slide";
+  const nextOverlay: OverlayMotion | null =
+    mode === "cover" || mode === "flip" || mode === "curl" ? mode : null;
+  if (
+    host.slideMotionWanted === nextSlide &&
+    host.overlayMotion === nextOverlay &&
+    host.nativeSnapEnabled === nextSlide
+  ) {
     return;
   }
-  host.disposePageMotion();
-  if (host.slideMotionWanted && host.isDisplayReady) host.prepareMotion();
+  const driverModeChanged = host.slideMotionWanted !== nextSlide || host.overlayMotion !== nextOverlay;
+  host.slideMotionWanted = nextSlide;
+  host.overlayMotion = nextOverlay;
+  host.nativeSnapEnabled = nextSlide;
+  syncNativeSnapViewer(host);
+  if (driverModeChanged) host.disposePageMotion();
+  if ((nextSlide || nextOverlay) && host.isDisplayReady) host.prepareMotion();
+}
+
+export function setSnapshotBlocked(host: NativeSnapAndMotionHost, blocked: boolean): void {
+  const next = Boolean(blocked);
+  if (host.snapshotBlocked === next) return;
+  host.snapshotBlocked = next;
+  if (host.pageMotion?.driver instanceof CurlPageMotion) {
+    host.pageMotion.driver.setSnapshotBlocked(next);
+  }
+}
+
+export function setHasPhotoBackground(host: NativeSnapAndMotionHost, active: boolean): void {
+  const next = Boolean(active);
+  if (host.hasPhotoBackground === next) return;
+  host.hasPhotoBackground = next;
+  if (host.pageMotion?.driver instanceof CurlPageMotion) {
+    host.pageMotion.driver.setHasPhotoBackground(next);
+  }
 }
 
 export function setMotionWindowForeground(host: NativeSnapAndMotionHost, foreground: boolean): void {
@@ -528,8 +556,8 @@ export function resolvedMotionCompanions(
   offsets: readonly number[],
 ): MotionCompanion[] {
   if (!offsets.length) return [];
-  return host.motionCompanions.map(({ element, page }) => ({
-    element,
+  return host.motionCompanions.map(({ page, ...companion }) => ({
+    ...companion,
     origin: offsets[Math.max(0, Math.min(offsets.length - 1, page))],
   }));
 }
@@ -547,7 +575,7 @@ export function positionCompanions(
 
 export function setMotionCompanions(
   host: NativeSnapAndMotionHost,
-  companions: readonly { element: HTMLElement; page: number }[],
+  companions: readonly PageCompanion[],
 ): void {
   host.motionCompanions = companions;
   const offsets = host.nativeSnapOffsets();
@@ -555,7 +583,7 @@ export function setMotionCompanions(
   const motion = host.pageMotion;
   if (motion) {
     motion.driver.setCompanions(resolved);
-    return;
+    if (!host.overlayMotion) return;
   }
   host.positionCompanions(resolved, host.readPagedScroll());
 }
@@ -629,14 +657,30 @@ export function ensurePageMotion(host: NativeSnapAndMotionHost): ActivePageMotio
   }
   const start = host.readPagedScroll();
   const writeRest = (position: number): void => {
-    if (!host.disposed && host.viewer === viewer) host.writePagedScroll(position);
+    if (host.disposed || host.viewer !== viewer) return;
+    host.writePagedScroll(position);
+    if (host.overlayMotion && host.motionCompanions?.length) {
+      host.positionCompanions(host.resolvedMotionCompanions(offsets), position);
+    }
   };
   const touchPaging = host.prefersTouchPaging();
-  const driver: PageMotionSurfaceDriver = host.coverMotionWanted
-    ? new CoverPageMotion({
+  const OverlayDriver = host.overlayMotion === "curl" ? CurlPageMotion
+    : host.overlayMotion === "flip" ? BookFlipPageMotion : CoverPageMotion;
+  const driver: PageMotionSurfaceDriver = host.overlayMotion
+    ? new OverlayDriver({
+        iframe: host.iframe,
+        layoutKey: () => `${host.getCurrentPath()}:${host.snapOffsetsCache?.key}`,
+        sourceId: () => host.curlSourceId ?? 0,
+        paintRevision: () => host.curlPaintRevision ?? 0,
+        bumpPaintRevision: () => {
+          if (typeof host.curlPaintRevision === "number") host.curlPaintRevision++;
+        },
+        snapshotBlocked: host.snapshotBlocked,
+        hasPhotoBackground: host.hasPhotoBackground,
         viewer,
         offsets,
         step,
+        columnsPerScreen: columns,
         progression: host.flowProgression,
         preview: (position) => {
           if (!host.disposed && host.viewer === viewer) host.previewPagedScroll(position);
@@ -724,7 +768,10 @@ export function motionBeginDrag(host: NativeSnapAndMotionHost, direction: Motion
   host.pageMotionPendingChapter = null;
   const result = motion.session.beginDrag(direction);
   if (result.kind !== "dragging") return null;
-  host.pageMotionDragBase = result.sample.position;
+  const offsets = host.nativeSnapOffsets();
+  host.pageMotionDragBase = offsets.length > 0
+    ? Math.max(offsets[0], Math.min(offsets[offsets.length - 1], result.sample.position))
+    : result.sample.position;
   host.pageMotionStarted(null);
   return result.ticket;
 }
@@ -753,7 +800,10 @@ export function motionRelease(
 export function prepareMotion(host: NativeSnapAndMotionHost, touchContact = false): void {
   const motion = host.ensurePageMotion();
   if (!motion) return;
-  if (touchContact) motion.lease.beginContact();
+  if (touchContact) {
+    motion.lease.beginContact();
+    motion.driver.setMotionContact?.(true);
+  }
   if (motion.session.state.kind === "idle" && !motion.driver.active) {
     motion.driver.write(motion.driver.read().position);
   }
@@ -763,4 +813,46 @@ export function prepareMotion(host: NativeSnapAndMotionHost, touchContact = fals
 
 export function endMotionContact(host: Pick<NativeSnapAndMotionHost, "pageMotion">): void {
   host.pageMotion?.lease.endContact();
+  host.pageMotion?.driver.setMotionContact?.(false);
+}
+
+export function getCurlSource(
+  host: Pick<NativeSnapAndMotionHost, "viewer" | "flowProgression" | "readPagedScroll"> &
+    Partial<Pick<NativeSnapAndMotionHost, "motionCompanions" | "metrics" | "curlSourceId" | "curlPaintRevision" | "snapOffsetsCache" | "getCurrentPath" | "nativeSnapOffsets">>,
+  pageIndex?: number,
+): CurlPageSource | null {
+  if (!host.viewer) return null;
+  let offset = host.readPagedScroll();
+  let targetPage = host.metrics?.currentPage;
+  if (pageIndex !== undefined && typeof host.nativeSnapOffsets === "function") {
+    const offsets = host.nativeSnapOffsets();
+    if (offsets.length > 0) {
+      const clamped = Math.max(0, Math.min(offsets.length - 1, pageIndex));
+      offset = offsets[clamped];
+      targetPage = clamped;
+    }
+  }
+  const companion = host.motionCompanions?.find(item => item.page === targetPage)?.leaf;
+  const layoutKey = host.getCurrentPath && host.snapOffsetsCache?.key !== undefined
+    ? `${host.getCurrentPath()}:${host.snapOffsetsCache.key}`
+    : undefined;
+  return {
+    viewer: host.viewer,
+    progression: host.flowProgression,
+    offset,
+    ...(host.curlSourceId ? { sourceId: host.curlSourceId } : {}),
+    ...(host.curlPaintRevision !== undefined ? { paintRevision: host.curlPaintRevision } : {}),
+    ...(layoutKey !== undefined ? { layoutKey } : {}),
+    companion,
+  };
+}
+
+export function takeChapterSeamSheet(
+  host: Pick<NativeSnapAndMotionHost, "ensurePageMotion" | "pageMotion">,
+  source?: CurlPageSource,
+  options?: { readonly cacheOnly?: boolean },
+): ChapterSeamCurlSheet | null {
+  const motion = host.ensurePageMotion();
+  const driver = motion?.driver;
+  return driver instanceof CurlPageMotion ? driver.takeChapterSeamSheet(source, options) : null;
 }

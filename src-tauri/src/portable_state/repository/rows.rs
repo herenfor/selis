@@ -90,6 +90,8 @@ pub(super) fn store_organization(
     connection: &Connection,
     organization: &LibraryOrganization,
 ) -> PortableResult<()> {
+    crate::library_organization::validate_organization(organization)
+        .map_err(PortableError::invalid_data)?;
     connection.execute(
         "INSERT INTO organization(key, json) VALUES(?1, ?2)
          ON CONFLICT(key) DO UPDATE SET json = excluded.json",

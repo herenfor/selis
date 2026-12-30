@@ -224,7 +224,9 @@ export function useShelfOrganizationActions({
   const handleApplyOrganization = useCallback(
     async (command: OrganizationCommand): Promise<void> => {
       if (organizationBusyRef.current || shelfBusyRef.current) {
-        return;
+        const message = uiText("common.error.busy");
+        setShelfNotice({ kind: "warn", text: message });
+        throw Object.assign(new Error(message), { code: "busy" });
       }
       if (organizationError) {
         setShelfNotice({

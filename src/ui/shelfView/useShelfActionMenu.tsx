@@ -20,7 +20,7 @@ import type { ShelfData } from "./useShelfDataProjection";
 interface MenuOptions {
   shelf: Pick<ShelfViewProps, "busy" | "importActive" | "saveFileActive" | "lanTransferActive" | "cloudUpload" |
     "onApplyOrganization" | "onExportBooks" | "onRevealSource" | "onUpdateBookTags" | "onWriteBookReview" | "onUpdateBookReadingStatus" | "shelfMove" | "readerTabs">;
-  data: Pick<ShelfData, "organization" | "entriesById" | "folderIndex" | "folderSubtreeBooksMap" | "canOrganize">;
+  data: Pick<ShelfData, "organization" | "effectiveOrganization" | "entriesById" | "folderIndex" | "folderSubtreeBooksMap" | "canOrganize">;
   custom: Pick<CustomShelves, "activeCustomShelf" | "setCustomShelfDialog" | "removeBooksFromActiveCustomShelf">;
   shelfViewRef: RefObject<HTMLDivElement>;
   coarsePointer: boolean;
@@ -41,7 +41,7 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
   isPrivateSpace, selectionMode, provider, showDialog, handleOpenBook, handleOpenFolder, enterSelection,
   applyFavorite, exportFolder, bookExportDisabled }: MenuOptions) {
   const { t, tn } = useUiText();
-  const { organization, entriesById, folderIndex, folderSubtreeBooksMap, canOrganize } = data;
+  const { organization, effectiveOrganization, entriesById, folderIndex, folderSubtreeBooksMap, canOrganize } = data;
   const { activeCustomShelf, setCustomShelfDialog, removeBooksFromActiveCustomShelf } = custom;
   const { readerTabs, onExportBooks, onRevealSource, onApplyOrganization } = shelf;
   const [menu, setMenu] = useState<ShelfMenuSession | null>(null);
@@ -126,7 +126,12 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
     setMenuPending(true);
     setMenuError(null);
     try {
-      await onApplyOrganization({ type: "moveBooks", contentHashes: [hash], folderId: null });
+      await onApplyOrganization({
+        type: "moveBooks",
+        ...(activeCustomShelf ? { shelfId: activeCustomShelf.id } : {}),
+        contentHashes: [hash],
+        folderId: null,
+      });
       if (menuRef.current?.token === token) closeMenu();
     } catch (error) {
       // A later menu must never display this request's error.
@@ -143,6 +148,7 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
       const folderId = folder.id;
       closeMenu({ restoreFocus: action !== "openFolder" });
       if (action === "openFolder") handleOpenFolder(folderId);
+      else if (action === "createSubfolder") showDialog({ kind: "create", parentId: folderId, shelfId: activeCustomShelf?.id ?? null });
       else if (action === "renameFolder") showDialog({ kind: "rename", folderId });
       else if (action === "moveFolder") showDialog({ kind: "moveFolder", folderId });
       else if (action === "dissolveFolder") showDialog({ kind: "dissolve", folderId });
@@ -215,8 +221,14 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
             <span className="shelf-action-head-sub">{tn("shelfFolder.bookCount", count, { count })}</span>
           </span>
         </div> : folder.name,
-        groups: toItems(shelfFolderActions({ canOpen: true, canExport: Boolean(exportFolder),
-          exportDisabled: bookExportDisabled || !count, canMove: canOrganize })),
+        groups: toItems(shelfFolderActions({
+          canOpen: true,
+          canCreateSubfolder: canOrganize && folder.depth < 5,
+          createSubfolderDisabled: shelf.busy,
+          canExport: Boolean(exportFolder),
+          exportDisabled: bookExportDisabled || !count,
+          canMove: canOrganize,
+        })),
       };
     }
     if (!entry) return null;
@@ -225,7 +237,7 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
     const deleteDisabled = Boolean(shelf.importActive || cloudTransferRunning);
     const actions = shelfBookActions({
       favorite: isFavorite(organization, hash), openDisabled: menu.target.surface === "spatial" && missing,
-      inFolder: effectiveFolderId(organization, hash) !== null, busy: shelf.busy, deleteDisabled,
+      inFolder: effectiveFolderId(effectiveOrganization, hash) !== null, busy: shelf.busy, deleteDisabled,
       canSelect: !selectionMode, canFavorite: canOrganize, canMove: canOrganize, canShowBookInfo: true,
       canReview: Boolean(shelf.onWriteBookReview), hasReview: Boolean(entry.review),
       canManageTags: Boolean(shelf.onUpdateBookTags), canChangeReadingStatus: Boolean(shelf.onUpdateBookReadingStatus),

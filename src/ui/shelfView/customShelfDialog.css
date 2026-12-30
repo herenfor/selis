@@ -57,7 +57,7 @@
   flex-wrap: nowrap;
   max-height: 30vh;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
 }
 
 .custom-shelf-dialog-chip,

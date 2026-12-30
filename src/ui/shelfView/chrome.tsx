@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DropdownBackdrop, Select, useDropdownMorph, useDropdownPresence } from "../controls";
+import "../controls/switch.css";
 import { formatListKey } from "../bookFormatText";
 import { compareShelfText } from "../shelf";
 import { useUiText } from "../localization/UiLanguageProvider";
@@ -13,6 +14,7 @@ import {
   DeviceTransferIcon,
   EditIcon,
   FolderAddIcon,
+  FolderSeriesIcon,
   LockIcon,
   NewTabIcon,
   PlusIcon,
@@ -74,7 +76,13 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
   }, [props.disabled]);
 
   const { autoSeriesFolder, onAutoSeriesFolderChange } = props;
+  const showCopy = props.copyToLibrary !== undefined && !!props.onCopyToLibraryChange;
   const showSeries = autoSeriesFolder !== undefined && !!onAutoSeriesFolderChange;
+  const showOptions = showCopy || showSeries;
+  const booksDetail = t(formatListKey("shelf.import.books.detail"));
+  const folderDetail = t("shelf.import.folder.detail");
+  const lanDetail = t("shelf.import.lan.detail");
+  const copyDetail = t("shelf.import.copy.detail");
   if (!props.onImportFolder && !props.onOpenLanTransfer && !showSeries) {
     return (
       <button
@@ -145,18 +153,18 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
           <DropdownBackdrop />
           <div className="ui-dropdown-content">
             <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImport)}>
-              <span className="shelf-import-menu-icon"><BookAddIcon /></span>
+              <span className="shelf-import-menu-icon" aria-hidden="true"><BookAddIcon /></span>
               <span className="shelf-import-menu-text">
                 <strong>{t("shelf.import.books")}</strong>
-                <small>{t(formatListKey("shelf.import.books.detail"))}</small>
+                <small title={booksDetail}>{booksDetail}</small>
               </span>
             </button>
             {props.onImportFolder && (
               <button className="shelf-import-menu-item" type="button" role="menuitem" onClick={() => choose(props.onImportFolder!)}>
-                <span className="shelf-import-menu-icon"><FolderAddIcon /></span>
+                <span className="shelf-import-menu-icon" aria-hidden="true"><FolderAddIcon /></span>
                 <span className="shelf-import-menu-text">
                   <strong>{t("shelf.import.folder")}</strong>
-                  <small>{t("shelf.import.folder.detail")}</small>
+                  <small title={folderDetail}>{folderDetail}</small>
                 </span>
               </button>
             )}
@@ -168,30 +176,45 @@ export function ShelfImportButton(props: ShelfImportButtonProps) {
                 disabled={props.lanTransferDisabled}
                 onClick={() => choose(props.onOpenLanTransfer!)}
               >
-                <span className="shelf-import-menu-icon"><DeviceTransferIcon /></span>
+                <span className="shelf-import-menu-icon" aria-hidden="true"><DeviceTransferIcon /></span>
                 <span className="shelf-import-menu-text">
                   <strong>{t("shelfMenu.lan")}</strong>
-                  <small>{t("shelf.import.lan.detail")}</small>
+                  <small title={lanDetail}>{lanDetail}</small>
                 </span>
               </button>
             )}
-            {props.copyToLibrary !== undefined && props.onCopyToLibraryChange && (
+            {showOptions && <div className="shelf-import-menu-divider" role="separator" />}
+            {showCopy && (
               <label className="shelf-import-menu-check">
+                <span className="shelf-import-menu-icon" aria-hidden="true"><ShelfIcon /></span>
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelf.import.copy")}</strong>
+                  <small title={copyDetail}>{copyDetail}</small>
+                </span>
                 <input
+                  className="shelf-import-menu-switch-input"
                   type="checkbox"
+                  role="switch"
                   checked={props.copyToLibrary}
                   onChange={(event) => props.onCopyToLibraryChange!(event.target.checked)}
                 />
-                <span className="shelf-import-menu-text">
-                  <strong>{t("shelf.import.copy")}</strong>
-                  <small>{t("shelf.import.copy.detail")}</small>
-                </span>
+                <span className="ui-switch-track" aria-hidden="true" />
               </label>
             )}
             {showSeries && (
               <label className="shelf-import-menu-check">
-                <input type="checkbox" checked={autoSeriesFolder} onChange={event => onAutoSeriesFolderChange(event.target.checked)} />
-                <span className="shelf-import-menu-text"><strong>{t("shelf.import.autoSeriesFolder")}</strong></span>
+                <span className="shelf-import-menu-icon" aria-hidden="true"><FolderSeriesIcon /></span>
+                <span className="shelf-import-menu-text">
+                  <strong>{t("shelf.import.autoSeriesFolder")}</strong>
+                </span>
+                <input
+                  className="shelf-import-menu-switch-input"
+                  type="checkbox"
+                  role="switch"
+                  checked={autoSeriesFolder}
+                  onChange={event => onAutoSeriesFolderChange(event.target.checked)}
+                />
+                <span className="ui-switch-track" aria-hidden="true" />
               </label>
             )}
             {props.showDropHint && <p className="shelf-import-menu-hint">{t(formatListKey(props.onImportFolder ? "shelf.import.dropHint" : "shelf.import.dropHint.booksOnly"))}</p>}
@@ -266,6 +289,8 @@ export function ShelfBrand(props: {
   switcher?: ShelfSwitchProps;
   customShelves?: ShelfBrandCustomShelvesProps;
   disabled: boolean;
+  /** Retain the real switcher menu DOM warm & inert while closed for zero-hitch first open. */
+  prepared?: boolean;
 }) {
   const { t } = useUiText();
   const switcher = props.switcher;
@@ -273,6 +298,28 @@ export function ShelfBrand(props: {
   const [open, setOpen] = useState(false);
   const [titleHidden, setTitleHidden] = useState(false);
   const { present, closing } = useDropdownPresence(open);
+  const retainPrepared = Boolean(props.prepared);
+  const [preparedWarmed, setPreparedWarmed] = useState(false);
+  useEffect(() => {
+    if (!retainPrepared || preparedWarmed) return;
+    if (present) {
+      setPreparedWarmed(true);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      setPreparedWarmed(true);
+      return;
+    }
+    let second = 0;
+    const first = window.requestAnimationFrame(() => {
+      second = window.requestAnimationFrame(() => setPreparedWarmed(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+    };
+  }, [retainPrepared, preparedWarmed, present]);
+  const preparedHidden = !present && retainPrepared;
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
@@ -446,12 +493,12 @@ export function ShelfBrand(props: {
     return (
       <button key={kind} className="shelf-import-menu-item" type="button" role="menuitemradio"
         aria-checked={active} disabled={props.disabled} onClick={() => chooseSpace(kind)}>
-        <span className="shelf-import-menu-icon"><LockIcon /></span>
+        <span className="shelf-import-menu-icon" aria-hidden="true"><LockIcon /></span>
         <span className="shelf-import-menu-text">
           <strong>{t("shelfMain.space.private")}</strong>
-          {detail && <small>{detail}</small>}
+          {detail && <small title={detail}>{detail}</small>}
         </span>
-        {active && <span className="shelf-space-check"><CheckIcon /></span>}
+        {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
       </button>
     );
   };
@@ -471,23 +518,25 @@ export function ShelfBrand(props: {
           <span>{t("shelfMain.space.lock")}</span>
         </button>
       )}
-      {present && (
+      {(present || preparedHidden) && (
         <div
           ref={menuRef}
-          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}`}
-          role="menu"
+          className={`shelf-import-menu shelf-space-menu ui-dropdown-surface${closing ? " is-closing" : ""}${preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : ""}`}
+          role={preparedHidden ? undefined : "menu"}
           aria-label={t("shelfMain.space.switch")}
+          aria-hidden={preparedHidden || undefined}
+          {...(preparedHidden ? { inert: "" } : {})}
         >
           <DropdownBackdrop />
           <div className="ui-dropdown-content">
             <button className="shelf-import-menu-item" type="button" role="menuitemradio"
               aria-checked={isLibraryActive} disabled={props.disabled} onClick={() => chooseSpace("library")}>
-              <span className="shelf-import-menu-icon"><BookLogoIcon /></span>
+              <span className="shelf-import-menu-icon" aria-hidden="true"><BookLogoIcon /></span>
               <span className="shelf-import-menu-text">
                 <strong>{t("shelfMain.brand")}</strong>
                 {customShelves?.libraryCount !== undefined && <small>{customShelves.libraryCount}</small>}
               </span>
-              {isLibraryActive && <span className="shelf-space-check"><CheckIcon /></span>}
+              {isLibraryActive && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
             </button>
             {customShelves && (
               <>
@@ -508,12 +557,12 @@ export function ShelfBrand(props: {
                         disabled={props.disabled}
                         onClick={() => chooseCustomShelf(shelf.id)}
                       >
-                        <span className="shelf-import-menu-icon"><ShelfIcon /></span>
+                        <span className="shelf-import-menu-icon" aria-hidden="true"><ShelfIcon /></span>
                         <span className="shelf-import-menu-text">
                           <strong title={shelf.name}>{shelf.name}</strong>
-                          <small>{sub}</small>
+                          <small title={sub}>{sub}</small>
                         </span>
-                        {active && <span className="shelf-space-check"><CheckIcon /></span>}
+                        {active && <span className="shelf-space-check" aria-hidden="true"><CheckIcon /></span>}
                       </button>
                       {!isPrivate && customShelves.onEdit && (
                         <button
@@ -545,7 +594,7 @@ export function ShelfBrand(props: {
                       customShelves.onCreate?.();
                     }}
                   >
-                    <span className="shelf-import-menu-icon"><PlusIcon /></span>
+                    <span className="shelf-import-menu-icon" aria-hidden="true"><PlusIcon /></span>
                     <span className="shelf-import-menu-text">
                       <strong>{t("shelfMenu.customShelf.create")}</strong>
                     </span>

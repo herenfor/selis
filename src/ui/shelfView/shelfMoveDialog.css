@@ -1,0 +1,124 @@
+/* ShelfMoveDialog inline subfolder creation & row layout. */
+
+.shelf-move-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.shelf-move-dialog .shelf-move-row > button.shelf-move-item {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+.shelf-move-row-add {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.shelf-move-row-add .shelf-svg-icon {
+  width: 15px;
+  height: 15px;
+}
+
+@media (hover: hover) {
+  .shelf-move-row-add:hover:not(:disabled) {
+    background: var(--btn-hover);
+    color: var(--accent);
+  }
+}
+
+.shelf-move-row-add:active:not(:disabled),
+.shelf-move-row-add.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.shelf-move-row-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.shelf-move-row-add:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.app[data-touch-ui="true"] .shelf-move-dialog .shelf-move-row > button.shelf-move-item {
+  min-height: 44px;
+}
+
+.app[data-touch-ui="true"] .shelf-move-row-add {
+  width: 44px;
+  height: 44px;
+}
+
+.app[data-touch-ui="true"] .shelf-move-row-add .shelf-svg-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.shelf-move-create-parent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.shelf-move-create-parent-label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.shelf-move-create-parent-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.shelf-move-create-parent-icon .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.shelf-move-create-parent-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shelf-move-row-add {
+    transition: none;
+  }
+}
+
+:root[data-motion="reduced"] .shelf-move-row-add {
+  transition: none;
+}

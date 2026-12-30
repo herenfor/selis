@@ -190,6 +190,25 @@ export function nextDesiredPage(state: PageMotionState, direction: Direction, vi
 const nearestPage = (offsets: readonly number[], position: number): number =>
   readSnapPosition(offsets, position)?.page ?? 0;
 
+function visualSegment(
+  offsets: readonly number[],
+  position: number,
+): { readonly floorLeaf: number; readonly ceilLeaf: number } {
+  const last = offsets.length - 1;
+  if (last <= 0 || position <= offsets[0]) return { floorLeaf: 0, ceilLeaf: 0 };
+  if (position >= offsets[last]) return { floorLeaf: last, ceilLeaf: last };
+  let low = 0;
+  let high = last;
+  while (low + 1 < high) {
+    const mid = (low + high) >> 1;
+    if (offsets[mid] <= position) low = mid;
+    else high = mid;
+  }
+  if (offsets[low] === position) return { floorLeaf: low, ceilLeaf: low };
+  if (offsets[high] === position) return { floorLeaf: high, ceilLeaf: high };
+  return { floorLeaf: low, ceilLeaf: high };
+}
+
 /**
  * 单个 viewport/布局的运动会话。UI 每个真实操作分配一个单调 inputId，派生的
  * touchend/click 共用该 ID，只消费一次；旧动画/旧拖动的回调凭 ticket 失效。
@@ -257,7 +276,7 @@ export class PageMotionSession {
 
   /**
    * 横向意图成立后才调用（不是每次按下）；在当前视觉位置接手。正在去目标页时
-   * 又朝同一方向拖，以那个目标页为起点（与按钮“未完成时同向续接”一致），
+   * 又朝同一方向拖，以当前可见段沿该方向的相邻页为起点（不跳向多页之外的预约目标），
    * 否则以最近屏为起点。
    */
   beginDrag(direction?: Direction): DragStartResult {
@@ -267,11 +286,20 @@ export class PageMotionSession {
     if (stopped.kind === "unsupported") return stopped;
     this.pendingTarget = null;
     const ticket = ++this.epoch;
-    const nearest = nearestPage(this.offsets, stopped.sample.position);
-    const originPage = direction !== undefined &&
+    const pos = stopped.sample.position;
+    const last = this.offsets.length - 1;
+    const { floorLeaf, ceilLeaf } = visualSegment(this.offsets, pos);
+    const nearest = nearestPage(this.offsets, pos);
+    let originPage = nearest;
+    if (
+      direction !== undefined &&
       (previous.kind === "settling" || previous.kind === "external") &&
       Math.sign(previous.targetPage - nearest) === direction
-      ? previous.targetPage : nearest;
+    ) {
+      originPage = direction === 1
+        ? Math.min(previous.targetPage, Math.min(last, floorLeaf + 1))
+        : Math.max(previous.targetPage, Math.max(0, ceilLeaf - 1));
+    }
     this.current = { kind: "dragging", originPage, ticket };
     return { kind: "dragging", ticket, originPage, sample: stopped.sample };
   }

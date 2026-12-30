@@ -2,11 +2,14 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
 } from "react";
+import { isThemeBackgroundActiveForView } from "../../config/customThemeBackground";
 import { archiveHref, resolveArchiveHref } from "../../core/archiveReferences";
 import { spineIndexForEntryKey } from "../../core/book";
 import { isExternalUrl, isFragmentOnly } from "../../core/paths";
@@ -240,6 +243,52 @@ function ReaderSelectionMenu({
   );
 }
 
+const externalSnapshotBlockers = new Set<symbol>();
+const externalSnapshotListeners = new Set<() => void>();
+let externalSnapshotBlockedState = false;
+
+function notifyExternalSnapshotBlockers(): void {
+  const next = externalSnapshotBlockers.size > 0;
+  if (next === externalSnapshotBlockedState) return;
+  externalSnapshotBlockedState = next;
+  for (const listener of externalSnapshotListeners) listener();
+}
+
+/** Register sibling reader overlays (including their exit animations) as native snapshot blockers. */
+export function useRegisterReaderSnapshotBlocker(blocked: boolean): void {
+  useLayoutEffect(() => {
+    if (!blocked) return;
+    const token = Symbol("reader-snapshot-blocker");
+    externalSnapshotBlockers.add(token);
+    notifyExternalSnapshotBlockers();
+    return () => {
+      if (externalSnapshotBlockers.delete(token)) {
+        notifyExternalSnapshotBlockers();
+      }
+    };
+  }, [blocked]);
+}
+
+function subscribeExternalSnapshotBlockers(listener: () => void): () => void {
+  externalSnapshotListeners.add(listener);
+  return () => {
+    externalSnapshotListeners.delete(listener);
+  };
+}
+
+function getExternalSnapshotBlocked(): boolean {
+  return externalSnapshotBlockedState;
+}
+
+/** Reactive read of whether any sibling overlay currently blocks native viewport snapshots. */
+export function useExternalReaderSnapshotBlocked(): boolean {
+  return useSyncExternalStore(
+    subscribeExternalSnapshotBlockers,
+    getExternalSnapshotBlocked,
+    getExternalSnapshotBlocked,
+  );
+}
+
 export interface ReaderStageShellProps {
   readonly runtime: RuntimeCapabilities;
   readonly view: "shelf" | "reader";
@@ -440,6 +489,8 @@ export const ReaderStageShell = memo(function ReaderStageShell({
   showReaderNotice,
 }: ReaderStageShellProps) {
   const { t } = useUiText();
+  const byokAi = useByokAiReaderUi();
+  const externalSnapshotBlocked = useExternalReaderSnapshotBlocked();
 
   // P2-03: 退出动效计时状态收敛至当前 memo 壳层，避免动画结束卸载时重渲染整个 App 树。
   // Leaving the reader (or during the shelf-return overlay) immediately clears transient popovers so a pinned
@@ -535,6 +586,37 @@ export const ReaderStageShell = memo(function ReaderStageShell({
         : warming("fonts")
           ? "fonts"
           : null;
+
+  const activeBgMedia = hasActiveLetter ? undefined : displayPrefs.customThemes.activeTheme?.backgroundMedia;
+  const readerBgActive = view === "reader" && isThemeBackgroundActiveForView(activeBgMedia, "reader");
+  const hasPhotoBackground = readerBgActive && activeBgMedia?.kind === "image";
+  const backgroundMediaKey = readerBgActive && activeBgMedia
+    ? `${activeBgMedia.kind}:${activeBgMedia.presetId ?? ""}:${activeBgMedia.imageId ?? ""}:${activeBgMedia.opacity}:${activeBgMedia.blurPx}:${activeBgMedia.scrimOpacity}:${activeBgMedia.fit}:${activeBgMedia.priority ?? ""}`
+    : "";
+  const snapshotBlocked =
+    view !== "reader" ||
+    hasActiveLetter ||
+    returning ||
+    menuOpen ||
+    menuSubviewClosing ||
+    displaySettingsOpen ||
+    fontSettingsOpen ||
+    searchOpen ||
+    searchPresence.present ||
+    Boolean(selectionContext || selectionPresence.value) ||
+    Boolean(footnote || footnotePresence.value) ||
+    Boolean(noteComposer || noteComposerPresence.value) ||
+    Boolean(shareDraft || shareDraftPresence.value) ||
+    Boolean(bookWarningReport || bookWarning.banner) ||
+    imageRequest !== null ||
+    Boolean(readerLoadFeedback) ||
+    (sidebarDock.isSidebarOpen && !sidebarDock.isDockedSidebarVisible) ||
+    sidebarDock.dockExiting ||
+    sidebarDock.dockResizing ||
+    stageControls.toolsRevealed ||
+    stageControls.searchNavVisible ||
+    byokAi.explain !== null ||
+    externalSnapshotBlocked;
 
   return (
     <>
@@ -756,6 +838,9 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 inputPaused: imageRequest !== null,
                 livePreview: displayPrefs.typographyPreview && menuOpen,
                 visualSharpenAdjusting: displayPrefs.visualSliderRow === "sharpen",
+                snapshotBlocked,
+                hasPhotoBackground,
+                backgroundMediaKey,
                 idleGate: readerIdleGate,
                 onPlainTap: mobileChrome ? stageControls.handleReaderPlainTap : undefined,
                 tapRegions,

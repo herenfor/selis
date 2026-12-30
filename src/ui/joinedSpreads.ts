@@ -49,6 +49,10 @@ export class JoinedSpreads {
   get dragging(): boolean { return !!this.traversal?.drag; }
   get landed(): PaginatorSlot | null { return this.traversal?.landed ? this.traversal.owner : null; }
 
+  setPointerHint(anchor: number, current: number): void {
+    (this.traversal?.owner ?? this.host.active)?.paginator?.setPointerHint?.(anchor, current);
+  }
+
   owns(slot: PaginatorSlot): boolean {
     return this.traversal?.owner === slot || this.attached.some(join => join.slot === slot);
   }
@@ -114,7 +118,25 @@ export class JoinedSpreads {
       if (wanted.length) main.dataset.chapterJoin = "true";
       else delete main.dataset.chapterJoin;
     }
-    owner.paginator?.setMotionCompanions?.(wanted.map(join => ({ element: join.slot.iframe, page: join.joinPage })));
+    owner.paginator?.setMotionCompanions?.(wanted.map(({ slot, joinPage, side }) => {
+      const base = { element: slot.iframe, page: joinPage };
+      const source = this.host.fill.motion !== "slide" && slot.paginator?.getCurlSource?.();
+      if (!source) return base;
+      const { viewer, offset, progression, sourceId, paintRevision, layoutKey, flushMutations } = source;
+      return {
+        ...base,
+        leaf: {
+          viewer,
+          offset,
+          progression,
+          ...(sourceId !== undefined ? { sourceId } : {}),
+          ...(paintRevision !== undefined ? { paintRevision } : {}),
+          ...(layoutKey !== undefined ? { layoutKey } : {}),
+          ...(flushMutations ? { flushMutations } : {}),
+          lane: side === 1 ? 1 : 0,
+        },
+      };
+    }));
     this.host.changed();
   }
 
@@ -216,7 +238,7 @@ export class JoinedSpreads {
     if (this.moving || this.host.seamActive || !active || !p || !join || !owner || join.slot.spineIndex === null ||
         !p.pageMotionIdle || p.currentPage !== join.joinPage || owner.currentPage !== join.neighborPage) return false;
     owner.setMotionWindowForeground(true);
-    const frame = owner.pageMotionAvailable ? null : owner.pagedSlideFrame(direction);
+    const frame = owner.pageMotionAvailable || this.host.fill.motion !== "slide" ? null : owner.pagedSlideFrame(direction);
     if (!owner.pageMotionAvailable && !frame) {
       owner.setMotionWindowForeground(false);
       return false;
@@ -278,7 +300,7 @@ export class JoinedSpreads {
     const outcome = owner.motionTurn(direction, this.host.nextInput(), true);
     if (this.traversal !== entry) return true;
     if (outcome === "unavailable") {
-      const frame = owner.pagedSlideFrame(direction);
+      const frame = this.host.fill.motion === "slide" ? owner.pagedSlideFrame(direction) : null;
       if (frame) {
         entry.fallback = { ...frame, position: frame.from };
         this.slide(entry, direction, 0);

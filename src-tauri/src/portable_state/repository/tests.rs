@@ -14,7 +14,7 @@ mod file_import_tests {
         let mut store = PortableStore::open_in_memory().unwrap();
         let folder = "00000000-0000-4000-8000-0000000000f9";
         let high = serde_json::json!({
-            "schemaVersion": 4,
+            "schemaVersion": 5,
             "folders": {
                 folder: {"name": {"value": "未来", "stamp": {"deviceId": A, "counter": 1}}}
             },
@@ -26,6 +26,7 @@ mod file_import_tests {
             [&high_text],
         ).unwrap();
         let error = store.apply_organization_command(&OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: "00000000-0000-4000-8000-0000000000f8".into(),
             name: "不应写入".into(),
             parent_id: None,
@@ -53,16 +54,17 @@ mod file_import_tests {
         ).unwrap();
         let folder = "00000000-0000-4000-8000-0000000000f7";
         let updated = store.apply_organization_command(&OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: folder.into(),
             name: "根".into(),
             parent_id: None,
         }).unwrap();
-        assert_eq!(updated.schema_version, 3);
+        assert_eq!(updated.schema_version, 4);
         assert_eq!(updated.folders[folder].parent_id.as_ref().unwrap().value, None);
         let stored: LibraryOrganization = serde_json::from_str(
             &store.connection.query_row("SELECT json FROM organization WHERE key='state'", [], |row| row.get::<_, String>(0)).unwrap()
         ).unwrap();
-        assert_eq!(stored.schema_version, 3);
+        assert_eq!(stored.schema_version, 4);
         assert_eq!(stored.folders[folder].parent_id.as_ref().unwrap().value, None);
     }
 
@@ -139,6 +141,66 @@ mod file_import_tests {
     }
 
     #[test]
+    fn shelf_placements_survive_sqlite_and_strict_portable_wire_until_book_removal() {
+        use crate::library_organization::CustomShelfKind;
+        use crate::portable_state::parse_portable_state_value;
+
+        let mut store = PortableStore::open_in_memory().unwrap();
+        store.merge_validated_state(state_at(2), false, None).unwrap();
+        let shelf_id = "00000000-0000-4000-8000-000000000020";
+        let folder_id = "00000000-0000-4000-8000-000000000021";
+        store.apply_organization_command(&OrganizationCommand::UpsertCustomShelf {
+            shelf_id: shelf_id.into(),
+            name: "Shelf".into(),
+            kind: CustomShelfKind::Manual,
+            rule: None,
+            book_hashes: Some(vec![HASH.into()]),
+            created_at_ms: None,
+        }).unwrap();
+        store.apply_organization_command(&OrganizationCommand::CreateFolder {
+            shelf_id: Some(shelf_id.into()),
+            folder_id: folder_id.into(),
+            parent_id: None,
+            name: "Folder".into(),
+        }).unwrap();
+        let saved = store.apply_organization_command(&OrganizationCommand::MoveBooks {
+            shelf_id: Some(shelf_id.into()),
+            folder_id: Some(folder_id.into()),
+            content_hashes: vec![HASH.into()],
+        }).unwrap();
+        let snapshot = store.snapshot().unwrap();
+        assert_eq!(snapshot.organization, saved);
+        assert!(saved.books.is_empty());
+        let shelf = &saved.shelves[shelf_id];
+        assert!(shelf.books[HASH].value);
+        assert_eq!(shelf.book_folders[HASH].value.as_deref(), Some(folder_id));
+        let wire = serde_json::to_value(&snapshot).unwrap();
+        let decoded = parse_portable_state_value(wire.clone()).unwrap();
+        assert_eq!(decoded, snapshot);
+        // LAN commits the borrowed payload with the newly published binding.
+        let mut receiver = PortableStore::open_in_memory().unwrap();
+        receiver.merge_validated_import_ref(&decoded, vec![(HASH.into(), "{}".into())], false).unwrap();
+        assert_eq!(receiver.snapshot().unwrap().organization, saved);
+        for path in [
+            format!("folders/{folder_id}"),
+            format!("folders/{folder_id}/parentId/stamp"),
+            format!("bookFolders/{HASH}"),
+            format!("bookFolders/{HASH}/stamp"),
+        ] {
+            let mut invalid = wire.clone();
+            let path = format!("/organization/shelves/{shelf_id}/{path}");
+            invalid.pointer_mut(&path).unwrap()["unknown"] = serde_json::json!(true);
+            assert!(parse_portable_state_value(invalid).is_err(), "accepted {path}");
+        }
+        store.hide_linked_record(HASH).unwrap();
+        let after = store.snapshot().unwrap();
+        let remaining = &after.organization.shelves[shelf_id];
+        assert!(remaining.books.is_empty());
+        assert!(remaining.book_folders.is_empty());
+        assert_eq!(remaining.folders, shelf.folders);
+    }
+
+    #[test]
     fn c6_whole_book_filter_and_bound_missing_source() {
         let mut store = PortableStore::open_in_memory().unwrap();
         let incoming = state_at(2);
@@ -170,6 +232,7 @@ mod file_import_tests {
         let mut reader = PortableStore::open_in_memory().unwrap();
         reader.merge_validated_state(state_at(2), false, None).unwrap();
         reader.apply_organization_command(&OrganizationCommand::CreateFolder {
+            shelf_id: None,
             folder_id: folder.into(), name: "Original".into(), parent_id: None,
         }).unwrap();
         let mut other = PortableStore::open_in_memory().unwrap();
@@ -184,7 +247,7 @@ mod file_import_tests {
             basis = reader.write_progress(&basis, WriteIntent::Auto, Some(progress), page).unwrap().next_basis_id;
         }
         let rename = |store: &mut PortableStore, name: &str| store.apply_organization_command(
-            &OrganizationCommand::RenameFolder { folder_id: folder.into(), name: name.into() },
+            &OrganizationCommand::RenameFolder { shelf_id: None, folder_id: folder.into(), name: name.into() },
         ).unwrap();
         rename(&mut reader, "Offline edit");
         rename(&mut other, "Earlier edit");
@@ -448,6 +511,7 @@ mod directory_import_batch_tests {
     fn create_folder(store: &mut PortableStore, folder_id: &str, parent_id: Option<&str>) {
         store
             .apply_organization_command(&OrganizationCommand::CreateFolder {
+                shelf_id: None,
                 folder_id: folder_id.into(),
                 name: format!("夹{folder_id}"),
                 parent_id: parent_id.map(str::to_string),
@@ -707,6 +771,7 @@ mod directory_import_batch_tests {
         // Same depth, different parent: only the parent observation can catch it.
         store
             .apply_organization_command(&OrganizationCommand::MoveFolder {
+                shelf_id: None,
                 folder_id: FOLDER_X.into(),
                 parent_id: Some(FOLDER_G.into()),
             })
@@ -745,6 +810,7 @@ mod directory_import_batch_tests {
         // Same depth, different parent.
         store
             .apply_organization_command(&OrganizationCommand::MoveFolder {
+                shelf_id: None,
                 folder_id: FOLDER_F.into(),
                 parent_id: Some(FOLDER_G.into()),
             })
@@ -774,6 +840,7 @@ mod directory_import_batch_tests {
             .clone();
         store
             .apply_organization_command(&OrganizationCommand::DeleteFolder {
+                shelf_id: None,
                 folder_id: FOLDER_F.into(),
             })
             .unwrap();
@@ -850,6 +917,7 @@ mod directory_import_batch_tests {
                 "moved" => {
                     store
                         .apply_organization_command(&OrganizationCommand::MoveFolder {
+                            shelf_id: None,
                             folder_id: FOLDER_F.into(),
                             parent_id: Some(FOLDER_X.into()),
                         })
@@ -858,6 +926,7 @@ mod directory_import_batch_tests {
                 "dissolved" => {
                     store
                         .apply_organization_command(&OrganizationCommand::DeleteFolder {
+                            shelf_id: None,
                             folder_id: FOLDER_F.into(),
                         })
                         .unwrap();
@@ -917,6 +986,7 @@ mod directory_import_batch_tests {
             .clone();
         store
             .apply_organization_command(&OrganizationCommand::MoveFolder {
+                shelf_id: None,
                 folder_id: FOLDER_X.into(),
                 parent_id: Some(FOLDER_G.into()),
             })
@@ -1071,6 +1141,113 @@ mod directory_import_batch_tests {
         assert_eq!(exists, 1);
         assert!(store.local_visible_hashes().unwrap().contains(&HASH_A.to_string()));
         assert!(store.local_is_new_hashes().unwrap().contains(&HASH_A.to_string()));
+    }
+
+    #[test]
+    fn merge_organization_and_validated_state_reject_5001_shelf_union_without_corrupting_store() {
+        use crate::library_organization::{
+            CustomShelfKind, CustomShelfState, LibraryOrganization, Register, Stamp,
+            MAX_CUSTOM_SHELF_BOOKS,
+        };
+        let shelf_id = "00000000-0000-4000-8000-000000000501";
+        let device_b = "00000000-0000-4000-8000-00000000000b";
+        let hash_at = |n: usize| format!("{n:064x}");
+        let build_org = |extra_n: usize, device_id: &str, extra_counter: u64, name: &str| {
+            let mut books = BTreeMap::new();
+            for n in 1..MAX_CUSTOM_SHELF_BOOKS {
+                books.insert(
+                    hash_at(n),
+                    Register {
+                        value: true,
+                        stamp: Stamp {
+                            counter: 1,
+                            device_id: DEVICE.into(),
+                        },
+                    },
+                );
+            }
+            books.insert(
+                hash_at(extra_n),
+                Register {
+                    value: true,
+                    stamp: Stamp {
+                        counter: extra_counter,
+                        device_id: device_id.into(),
+                    },
+                },
+            );
+            let mut shelves = BTreeMap::new();
+            shelves.insert(
+                shelf_id.to_string(),
+                CustomShelfState {
+                    name: Register {
+                        value: name.into(),
+                        stamp: Stamp {
+                            counter: extra_counter,
+                            device_id: device_id.into(),
+                        },
+                    },
+                    kind: Register {
+                        value: CustomShelfKind::Manual,
+                        stamp: Stamp {
+                            counter: 1,
+                            device_id: DEVICE.into(),
+                        },
+                    },
+                    rule: None,
+                    books,
+                    folders: BTreeMap::new(),
+                    book_folders: BTreeMap::new(),
+                    created_at_ms: 1_000,
+                    deleted: None,
+                },
+            );
+            LibraryOrganization {
+                schema_version: 4,
+                folders: BTreeMap::new(),
+                books: BTreeMap::new(),
+                shelves,
+            }
+        };
+
+        let local_org = build_org(MAX_CUSTOM_SHELF_BOOKS, DEVICE, 2, "本地满载");
+        let remote_org = build_org(MAX_CUSTOM_SHELF_BOOKS + 1, device_b, 99, "远端溢出");
+
+        let mut store = PortableStore::open_in_memory().unwrap();
+        store.merge_organization_state(&local_org).unwrap();
+        let before_org = load_organization(&store.connection).unwrap();
+        let before_org_counter: Option<u64> =
+            load_meta_json(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap();
+        let before_counter = store.counter().unwrap();
+        assert_eq!(before_org, local_org);
+
+        // Direct organization merge rejects and leaves stored org & counter untouched.
+        let err = store.merge_organization_state(&remote_org).unwrap_err();
+        assert_eq!(err.code, "invalid-data");
+        assert!(err.message.contains("5000"), "unexpected error: {}", err.message);
+        assert_eq!(load_organization(&store.connection).unwrap(), before_org);
+        assert_eq!(
+            load_meta_json::<u64>(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap(),
+            before_org_counter
+        );
+
+        // Whole-state sync merge also rejects atomically without corrupting stored org or counters.
+        let remote_state = PortableStateV3 {
+            schema_version: 12,
+            books: BTreeMap::new(),
+            organization: remote_org,
+            preferences: None,
+            reading_activity: BTreeMap::new(),
+        };
+        let err = store.merge_validated_state(remote_state, false, None).unwrap_err();
+        assert_eq!(err.code, "invalid-data");
+        assert!(err.message.contains("5000"), "unexpected error: {}", err.message);
+        assert_eq!(store.snapshot().unwrap().organization, before_org);
+        assert_eq!(
+            load_meta_json::<u64>(&store.connection, KEY_ORGANIZATION_COUNTER).unwrap(),
+            before_org_counter
+        );
+        assert_eq!(store.counter().unwrap(), before_counter);
     }
 
 }

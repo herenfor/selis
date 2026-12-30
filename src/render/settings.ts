@@ -112,11 +112,16 @@ export function arrowKeyDirection(dir: 1 | -1, key: string | undefined, progress
   return dir === 1 ? -1 : 1;
 }
 
-/** slide：内容跟手平移；cover：当前页滑出、目标页露出；fade：落位轻推淡入；none：瞬翻。 */
-export type TurnAnimation = "slide" | "cover" | "fade" | "none";
+/** Overlay drivers reveal the live target without expanding the scroll window. */
+export type OverlayMotion = "cover" | "flip" | "curl";
+export type TurnAnimation = "slide" | OverlayMotion | "fade" | "none";
+
+export function isOverlayMotion(value: unknown): value is OverlayMotion {
+  return value === "cover" || value === "flip" || value === "curl";
+}
 
 export function normalizeTurnAnimation(value: unknown): TurnAnimation {
-  return value === "cover" || value === "fade" || value === "none" ? value : "slide";
+  return isOverlayMotion(value) || value === "fade" || value === "none" ? value : "slide";
 }
 
 export const DEFAULT_SETTINGS: ReaderSettings = {

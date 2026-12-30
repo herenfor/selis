@@ -18,7 +18,7 @@ import {
 import { prepareBookImages, rewriteChapterSrcset } from "./bookContent/remoteImages";
 import { applyBookScripts, readBookScripts } from "./bookContent/bookScripts";
 import { deferPlaybackSource, isPlaybackSource, MEDIA_PLAYER_CSS } from "./mediaMarkup";
-import { chapterAttributeAction, chapterResourceResolver, stripChapterElement } from "./sanitizePolicy";
+import { chapterAttributeAction, chapterResourceResolver, needsAnonymousCrossOrigin, stripChapterElement } from "./sanitizePolicy";
 import type { TextProjectionPreferences } from "./textProjection/types";
 import {
   buildFontFallbackCss,
@@ -381,6 +381,7 @@ async function sanitizeChapterWithPermissions(
       el.setAttribute("lang", el.getAttribute("xml:lang") ?? "");
     }
     let playbackHref: string | undefined;
+    let anonymousCors = false;
     for (const attr of attrs) {
       const name = chapterDomAttributeName(attr).toLowerCase();
       const action = chapterAttributeAction(tag, name, attr.value);
@@ -391,9 +392,13 @@ async function sanitizeChapterWithPermissions(
         else url = action === "srcset" ? rewriteChapterSrcset(attr.value, resolveResource) : resolveResource(attr.value, action);
       }
       if (!url) el.removeAttributeNode(attr);
-      else if (attr.namespaceURI) el.setAttributeNS(attr.namespaceURI, attr.name, url);
-      else el.setAttribute(attr.name, url);
+      else {
+        if (attr.namespaceURI) el.setAttributeNS(attr.namespaceURI, attr.name, url);
+        else el.setAttribute(attr.name, url);
+        if (needsAnonymousCrossOrigin(tag, url, opts.protocolScopePrefix)) anonymousCors = true;
+      }
     }
+    if (anonymousCors) el.setAttribute("crossorigin", "anonymous");
     if (playbackHref !== undefined) deferPlaybackSource(el, playbackHref, opts.basePath, opts.archiveReferences);
 
     if (tag === "svg" && /^\s*none\b/i.test(el.getAttribute("preserveAspectRatio") ?? "") && isSingleImageSvg(el)) {

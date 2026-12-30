@@ -10,7 +10,8 @@ import {
   readingPresentation,
   type ReadingPresentation,
 } from "../render/pagedSpread";
-import { ArrowLeftIcon, ChevronRightIcon, RotateCcwIcon } from "./readerIcons";
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, RotateCcwIcon } from "./readerIcons";
+import { useDismissLayer } from "./useDismissLayer";
 import { CustomThemeEditor } from "./controls/CustomThemeEditor";
 import type { CustomThemeControls } from "./useCustomThemes";
 import "./aaPopover.css";
@@ -45,12 +46,68 @@ import { ThemeCards } from "./controls/ThemeCards";
 import { getExtensionsSnapshot, setActiveExtensionTheme } from "../features/extensions";
 import { readBookTypography, type BookTypography } from "./bookTypographyProbe";
 
-const TURN_ANIMATION_OPTIONS: ReadonlyArray<{ value: TurnAnimation; labelKey: PlainMessageKey }> = [
-  { value: "slide", labelKey: "aa.turn.slide" },
-  { value: "cover", labelKey: "aa.turn.cover" },
-  { value: "fade", labelKey: "aa.turn.fade" },
-  { value: "none", labelKey: "aa.turn.none" },
+const TURN_ANIMATION_OPTIONS: ReadonlyArray<{
+  value: TurnAnimation;
+  labelKey: PlainMessageKey;
+  descKey: PlainMessageKey;
+}> = [
+  { value: "slide", labelKey: "aa.turn.slide", descKey: "aa.turn.slide.desc" },
+  { value: "cover", labelKey: "aa.turn.cover", descKey: "aa.turn.cover.desc" },
+  { value: "flip", labelKey: "aa.turn.flip", descKey: "aa.turn.flip.desc" },
+  { value: "curl", labelKey: "aa.turn.curl", descKey: "aa.turn.curl.desc" },
+  { value: "fade", labelKey: "aa.turn.fade", descKey: "aa.turn.fade.desc" },
+  { value: "none", labelKey: "aa.turn.none", descKey: "aa.turn.none.desc" },
 ];
+
+function TurnAnimationIcon({ mode }: { mode: TurnAnimation }) {
+  switch (mode) {
+    case "slide":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="7" height="12" rx="1.5" />
+          <rect x="11.5" y="4" width="5.5" height="12" rx="1.5" opacity="0.55" />
+          <path d="M8.5 10h5m-1.8-1.8L13.5 10l-1.8 1.8" />
+        </svg>
+      );
+    case "cover":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="7.5" y="4" width="9" height="12" rx="1.5" opacity="0.45" />
+          <rect x="3.5" y="4" width="9" height="12" rx="1.5" fill="var(--panel-card)" />
+          <path d="M6.5 8h3M6.5 11h2" />
+        </svg>
+      );
+    case "flip":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4.5 4.2v11.6" />
+          <path d="M4.5 4.5l10.5-1.2v13.4L4.5 15.5" opacity="0.45" />
+          <path d="M4.5 4.5l7.2 1.8v10.2l-7.2-1" fill="var(--panel-card)" />
+        </svg>
+      );
+    case "curl":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4.5 3.5h11v7.2c0 1.4-4.2 5.8-5.8 5.8H4.5z" />
+          <path d="M15.5 10.5c-2.2.2-4.2.9-5.2 2-1 1-1.3 2.4-1.3 4" />
+        </svg>
+      );
+    case "fade":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="9" height="12" rx="1.5" opacity="0.35" strokeDasharray="2.5 2" />
+          <rect x="7" y="4" width="9" height="12" rx="1.5" />
+        </svg>
+      );
+    case "none":
+      return (
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4.5" y="4" width="11" height="12" rx="1.5" />
+          <path d="M8.5 7.5L12 10l-3.5 2.5" />
+        </svg>
+      );
+  }
+}
 
 /** Local preference: the Advanced typography group is expanded. */
 const ADVANCED_OPEN_KEY = "epub-reader:aa-advanced-open";
@@ -342,21 +399,32 @@ export const AaPopover = React.memo(function AaPopover({
   const { t } = useUiText();
   const [cssOpen, setCssOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(readAdvancedOpen);
-  // The theme editor replaces the page in place, like the font sub-page.
+  // Sub-pages (theme editor & turn-animation picker) replace the page in place.
   const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
-  const [themeSubpageReturn, setThemeSubpageReturn] = useState(false);
+  const [turnPickerOpen, setTurnPickerOpen] = useState(false);
+  const [subpageReturn, setSubpageReturn] = useState(false);
   const editingIndex = editingThemeId && customThemes ? customThemes.themes.findIndex((item) => item.id === editingThemeId) : -1;
   const editingTheme = editingIndex >= 0 ? customThemes!.themes[editingIndex] : null;
   useEffect(() => {
     if (!open) {
       setEditingThemeId(null);
-      setThemeSubpageReturn(false);
+      setTurnPickerOpen(false);
+      setSubpageReturn(false);
     }
   }, [open]);
+  useEffect(() => {
+    if (readingMode === "scroll") setTurnPickerOpen(false);
+  }, [readingMode]);
   const closeThemeEditor = () => {
-    setThemeSubpageReturn(true);
+    setSubpageReturn(true);
     setEditingThemeId(null);
   };
+  const closeTurnPicker = () => {
+    setSubpageReturn(true);
+    setTurnPickerOpen(false);
+  };
+  useDismissLayer(open && turnPickerOpen, closeTurnPicker, "overlay");
+  const currentTurnOption = TURN_ANIMATION_OPTIONS.find((item) => item.value === turnAnimation) ?? TURN_ANIMATION_OPTIONS[0];
   const { isClosing, requestClose } = useMenuClose(onClose, open);
   const visible = open || isClosing;
   // The closed "detailed" warm-up draws Advanced open; it is not a choice the reader made.
@@ -556,7 +624,7 @@ export const AaPopover = React.memo(function AaPopover({
   // One scrolling page: themes, the two sub-pages, text, layout and turning,
   // Advanced (expands in place), reset, and two quiet links.
   const body = (
-    <div className={`aa-page-body aa-main-body scrollbar-hidden${themeSubpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
+    <div className={`aa-page-body aa-main-body scrollbar-hidden${subpageReturn ? " is-subpage-return" : ""}`} ref={bodyRef}>
       <ThemeCards
         value={theme}
         onChange={(next) => {
@@ -647,12 +715,15 @@ export const AaPopover = React.memo(function AaPopover({
           <div className="aa-section-note" role="status">{t("aa.presentation.narrow")}</div>
         )}
         {onTurnAnimationChange && presentation !== "scroll" && (
-          <div className="aa-control-row">
-            <span className="aa-row-label">{t("aa.turnAnimation")}</span>
-            {segmented(t("aa.turnAnimation"), turnAnimation,
-              TURN_ANIMATION_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) })),
-              onTurnAnimationChange)}
-          </div>
+          <button
+            type="button"
+            className="aa-nav-row aa-turn-entry"
+            onClick={() => setTurnPickerOpen(true)}
+          >
+            <span className="aa-nav-label">{t("aa.turnAnimation")}</span>
+            <span className="aa-nav-value">{t(currentTurnOption.labelKey)}</span>
+            <ChevronRightIcon size={14} className="aa-chevron" />
+          </button>
         )}
         {onPageDirectionChange && (
           <SwitchRow label={t("aa.pageDirectionLtr")} hint={t("aa.pageDirectionLtr.hint")}
@@ -775,6 +846,42 @@ export const AaPopover = React.memo(function AaPopover({
                     <span className="aa-subpage-title">{t("aa.customTheme.edit")}</span>
                   </div>
                 )} />
+            </div>
+          ) : turnPickerOpen && onTurnAnimationChange && presentation !== "scroll" ? (
+            <div className="aa-page-body aa-theme-editor-body aa-turn-picker-body scrollbar-hidden">
+              <div className="aa-subpage-head">
+                <button type="button" className="aa-back-btn" onClick={closeTurnPicker} title={t("aa.back")} aria-label={t("aa.back")}>
+                  <ArrowLeftIcon size={14} />
+                  <span>{t("aa.back.short")}</span>
+                </button>
+                <span className="aa-subpage-title">{t("aa.turnAnimation")}</span>
+              </div>
+              <div className="aa-card is-list aa-turn-picker-list" role="radiogroup" aria-label={t("aa.turnAnimation")}>
+                {TURN_ANIMATION_OPTIONS.map((option) => {
+                  const selected = option.value === turnAnimation;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`aa-turn-option${selected ? " is-selected" : ""}`}
+                      onClick={() => onTurnAnimationChange(option.value)}
+                    >
+                      <span className="aa-turn-option-icon" aria-hidden="true">
+                        <TurnAnimationIcon mode={option.value} />
+                      </span>
+                      <span className="aa-turn-option-copy">
+                        <span className="aa-turn-option-title">{t(option.labelKey)}</span>
+                        <span className="aa-turn-option-desc">{t(option.descKey)}</span>
+                      </span>
+                      <span className="aa-turn-option-check" aria-hidden="true">
+                        {selected && <CheckIcon size={16} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           ) : body}
         </SliderDragContext.Provider>

@@ -1032,7 +1032,7 @@ mod tests {
         assert_eq!(reg_a.value.as_ref(), Some(&review_a));
 
         let snap_a = store_a.snapshot().unwrap();
-        assert_eq!(snap_a.schema_version, 11);
+        assert_eq!(snap_a.schema_version, 12);
         let proj_a = store_a.project_shelf().unwrap();
         assert_eq!(proj_a.books[0].review.as_ref(), Some(&review_a));
 

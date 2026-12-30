@@ -209,17 +209,15 @@ pub(crate) fn select_export_state(
             .shelves
             .iter()
             .filter_map(|(shelf_id, shelf)| {
-                let filtered_books: BTreeMap<_, _> = shelf
-                    .books
-                    .iter()
-                    .filter(|(hash, _)| selected.contains(hash.as_str()))
-                    .map(|(hash, reg)| (hash.clone(), reg.clone()))
-                    .collect();
-                if filtered_books.is_empty() {
+                let mut scoped = shelf.clone();
+                scoped.retain_books(|hash| selected.contains(hash));
+                if scoped.books.is_empty() && scoped.book_folders.is_empty() {
                     return None;
                 }
-                let mut scoped = shelf.clone();
-                scoped.books = filtered_books;
+                // Preserve the stored path, including deleted ancestors, only
+                // for placements of selected books in this shelf's namespace.
+                let needed = scoped.assigned_folder_lineage();
+                scoped.folders.retain(|id, _| needed.contains(id));
                 Some((shelf_id.clone(), scoped))
             })
             .collect(),
@@ -844,7 +842,10 @@ pub(crate) fn validate_and_extract_with_expectation(
                 ));
             }
             if incoming.organization.shelves.values().any(|shelf| {
-                shelf.books.is_empty() || shelf.books.keys().any(|hash| !scope_set.contains(hash))
+                (shelf.books.is_empty() && shelf.book_folders.is_empty())
+                    || shelf.books.keys().chain(shelf.book_folders.keys())
+                        .any(|hash| !scope_set.contains(hash))
+                    || shelf.assigned_folder_lineage().len() != shelf.folders.len()
             }) {
                 return Err(SaveFileError::invalid_data(
                     "选书存档包含范围外的自定义书架资料",
@@ -1024,5 +1025,3 @@ pub(crate) fn imported_progress_conflicts(
 
 #[cfg(test)]
 mod tests;
-
-// probe

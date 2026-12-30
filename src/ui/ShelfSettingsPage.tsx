@@ -32,6 +32,12 @@ import { ReaderGuidePanel } from "./guide/ReaderGuidePanel";
 import { ByokAiSettingsPanel } from "../features/byok-ai/ByokAiSettingsPanel";
 import { BangumiSettingsPanel } from "../features/book-review/BangumiSettingsPanel";
 import {
+  readShelfStyleMode,
+  subscribeShelfStyleMode,
+  writeShelfStyleMode,
+  type ShelfStyleMode,
+} from "../features/shelf/shelfStylePreference";
+import {
   ExtensionsSettingsPanel,
   findActiveExtensionTheme,
   setActiveExtensionTheme,
@@ -130,6 +136,8 @@ export interface ShelfSettingsPageProps {
    * every section page at once. It takes no keys and no back presses.
    */
   warm?: "home" | "pages";
+  /** Retain the real Settings home DOM warm & inert while closed for zero-hitch first open. */
+  prepared?: boolean;
 }
 
 /** Phone settings home: categorized menu groups mirroring System Settings hierarchy. */
@@ -239,9 +247,15 @@ export function FolderWatchCard(props: { view: FolderWatchView; windows: boolean
 /** Globe: findable by people who cannot read the current UI language. */
 const LANGUAGE_ICON = <Icon><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z" /></Icon>;
 
-function Segmented<T extends string>(props: { label: string; icon?: ReactNode; value: T; options: Array<{ value: T; label: string }>; onChange(value: T): void; className?: string }) {
+function Segmented<T extends string>(props: { label: string; icon?: ReactNode; tip?: string; value: T; options: Array<{ value: T; label: string }>; onChange(value: T): void; className?: string }) {
   return <div className="shelf-settings-control">
-    {props.icon ? <span className="shelf-settings-control-label">{props.icon}{props.label}</span> : <span>{props.label}</span>}
+    {props.icon || props.tip ? (
+      <span className="shelf-settings-control-label">
+        {props.icon}
+        <span>{props.label}</span>
+        {props.tip && <InfoTip text={props.tip} />}
+      </span>
+    ) : <span>{props.label}</span>}
     <SegmentedControl label={props.label} value={props.value} options={props.options} onChange={props.onChange} className={props.className} />
   </div>;
 }
@@ -264,6 +278,12 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     props.onThemeChange(nextTheme);
   };
   const [uiMotion, setUiMotion] = useUiMotion();
+  const [shelfStyle, setShelfStyle] = useState<ShelfStyleMode>(readShelfStyleMode);
+  useEffect(() => subscribeShelfStyleMode(setShelfStyle), []);
+  const handleShelfStyleChange = (mode: ShelfStyleMode) => {
+    setShelfStyle(mode);
+    writeShelfStyleMode(mode);
+  };
   const capabilities = getRuntimeCapabilities();
   const { present, closing } = useExitPresence(props.open, props.presentation === "dialog" ? menuCloseMs : pushCloseMs);
   const dialog = props.presentation === "dialog";
@@ -326,7 +346,30 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
   }, "panel");
   useDismissLayer(locationOpen, () => { if (!locationRunningRef.current) setLocationOpen(false); });
 
-  if (!present) return null;
+  const retainPrepared = Boolean(props.prepared && !props.warm);
+  const [preparedWarmed, setPreparedWarmed] = useState(false);
+  useEffect(() => {
+    if (!retainPrepared || preparedWarmed) return;
+    if (present) {
+      setPreparedWarmed(true);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      setPreparedWarmed(true);
+      return;
+    }
+    let second = 0;
+    const first = window.requestAnimationFrame(() => {
+      second = window.requestAnimationFrame(() => setPreparedWarmed(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+    };
+  }, [retainPrepared, preparedWarmed, present]);
+  const preparedHidden = !present && retainPrepared;
+
+  if (!present && !preparedHidden) return null;
 
   const busy = props.busy;
   const libraryError = libraryOpenError ?? library?.error;
@@ -335,65 +378,6 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     : library.recoveryPending ? t("libraryLocation.row.recovery")
     : !library.available ? t("libraryLocation.row.unavailable") : null;
   const archiveBusy = busy || props.saveFileActive || props.lanTransferActive;
-  const readingProps: ReadingSettingsProps = {
-    tapRegions: props.tapRegions,
-    onTapRegionsChange: props.onTapRegionsChange,
-    tapRegionsScrollMode: props.tapRegionsScrollMode,
-    readingMode: props.readingMode,
-    illustrationLayout: props.illustrationLayout,
-    onIllustrationLayoutChange: props.onIllustrationLayoutChange,
-    keepScreenOnWhileReading: props.keepScreenOnWhileReading,
-    onKeepScreenOnWhileReadingChange: props.onKeepScreenOnWhileReadingChange,
-    volumeKeyTurn: props.volumeKeyTurn,
-    onVolumeKeyTurnChange: props.onVolumeKeyTurnChange,
-    volumeKeyReverse: props.volumeKeyReverse,
-    onVolumeKeyReverseChange: props.onVolumeKeyReverseChange,
-    hideReaderSystemStatusBar: props.hideReaderSystemStatusBar,
-    onHideReaderSystemStatusBarChange: props.onHideReaderSystemStatusBarChange,
-    batteryIndicatorEnabled: props.batteryIndicatorEnabled,
-    onBatteryIndicatorChange: props.onBatteryIndicatorChange,
-    returnPromptAutoHide: props.returnPromptAutoHide,
-    onReturnPromptAutoHideChange: props.onReturnPromptAutoHideChange,
-    titlebarAutoHide: props.titlebarAutoHide,
-    onTitlebarAutoHideChange: props.onTitlebarAutoHideChange,
-    preloadNextChapter: props.preloadNextChapter,
-    onPreloadNextChapterChange: props.onPreloadNextChapterChange,
-    seamlessChapterTurn: props.seamlessChapterTurn,
-    onSeamlessChapterTurnChange: props.onSeamlessChapterTurnChange,
-  };
-
-  const dataRows = [
-    capabilities.supportsLanTransfer && props.onOpenLanTransfer ? <SettingsRow key="lan" icon={ROW_ICONS.lan} title={t("shelfMenu.lan")} detail={t("shelfMenu.lan.detail")}
-      disabled={!props.lanTransferActive && (busy || props.importActive || props.saveFileActive)} onClick={() => props.onOpenLanTransfer!()} /> : null,
-    <SettingsRow key="export" icon={ROW_ICONS.export} title={t("shelfMenu.export")} detail={t("shelfMenu.export.detail")}
-      disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportArchive} />,
-    props.onExportAllBooks ? <SettingsRow key="exportBooks" icon={ROW_ICONS.export} title={t("bookExport.all")} tip={t("bookExport.all.detail")}
-      disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportAllBooks} /> : null,
-    <SettingsRow key="import" icon={ROW_ICONS.import} title={t("shelfMenu.importArchive")} detail={t("shelfMenu.importArchive.detail")}
-      disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportArchive} />,
-    props.onExportSettingsBackup && <SettingsRow key="exportSettings" icon={ROW_ICONS.export} title={t("shelfSettings.backup.export")}
-      detail={t("shelfSettings.backup.export.detail")} disabled={archiveBusy} onClick={props.onExportSettingsBackup} />,
-    props.onImportSettingsBackup && <SettingsRow key="importSettings" icon={ROW_ICONS.import} title={t("shelfSettings.backup.import")}
-      detail={t("shelfSettings.backup.import.detail")} disabled={archiveBusy} onClick={props.onImportSettingsBackup} />,
-    props.onImportLegacyArchive ? <SettingsRow key="legacy" icon={ROW_ICONS.import} title={t("shelfMenu.importLegacy")} detail={t("shelfMenu.importLegacy.detail")}
-      disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportLegacyArchive} /> : null,
-    props.onImportReadest ? <SettingsRow key="readest" icon={ROW_ICONS.import} title={t("readestImport.entry")} tip={t("readestImport.entry.detail")}
-      disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportReadest} /> : null,
-    props.onImportKoreader ? <SettingsRow key="koreader" icon={ROW_ICONS.import} title={t("koreaderImport.entry")} tip={t("koreaderImport.entry.detail")}
-      disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportKoreader} /> : null,
-    props.onRefreshBookMetadata && <div key="metadata" className="shelf-settings-row is-metadata">
-      <span className="shelf-settings-row-icon">{ROW_ICONS.scan}</span>
-      <span className="shelf-settings-row-text">
-        <strong className="shelf-settings-inline-head">
-          <span>{t("shelfSettings.metadata")}</span>
-          <InfoTip text={t("shelfSettings.metadata.detail")} />
-        </strong>
-        {metadata.message && <small role="status">{metadata.message}</small>}
-      </span>
-      <button type="button" className="ui-btn" disabled={busy || metadata.refreshing || !props.bookCount}
-        onClick={() => void metadata.refresh()}>{t(metadata.refreshing ? "shelf.metadata.refreshing" : "shelfSettings.metadata.refresh")}</button>
-    </div>,
-  ].filter(Boolean);
 
   const body = libraryServices ? props.bodySearch : undefined;
   const indexing = body?.indexStatus === "indexing" || body?.indexStatus === "cancelling";
@@ -403,72 +387,162 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
     action();
     setTimeout(() => setIndexBusy(false), 600);
   };
+  const guideMode = capabilities.platform === "android" || !dialog ? "touch" : "desktop";
 
-  /** `grouped`: the content brings its own group labels (Reading). */
-  const sections: Array<{ id: ShelfSettingsSection; title: string; navTitle?: string; content: ReactNode; grouped?: boolean }> = [];
-  const appearance = <div className="shelf-settings-card">
-    <div className="shelf-settings-control is-stacked">
-      <span>{t("shelfMenu.theme")}</span>
-      {activeExtTheme && !extState.safeMode && (
-        <div className="ext-active-theme-row">
-          <span className="ext-active-theme-note">
-            {t("extensions.theme.activeBannerNamed", { name: activeExtTheme.contribution.name })}
-          </span>
-          <button type="button" className="ui-btn" onClick={() => setActiveExtensionTheme(null)}>
-            {t("extensions.theme.clear")}
-          </button>
+  /** Lazy section definitions: inactive section bodies are never constructed on phone home first open. */
+  const sections: Array<{ id: ShelfSettingsSection; title: string; navTitle?: string; grouped?: boolean; render: () => ReactNode }> = [];
+  sections.push({
+    id: "appearance",
+    title: t("shelfSettings.section.appearance"),
+    render: () => (
+      <div className="shelf-settings-card">
+        <div className="shelf-settings-control is-stacked">
+          <span>{t("shelfMenu.theme")}</span>
+          {activeExtTheme && !extState.safeMode && (
+            <div className="ext-active-theme-row">
+              <span className="ext-active-theme-note">
+                {t("extensions.theme.activeBannerNamed", { name: activeExtTheme.contribution.name })}
+              </span>
+              <button type="button" className="ui-btn" onClick={() => setActiveExtensionTheme(null)}>
+                {t("extensions.theme.clear")}
+              </button>
+            </div>
+          )}
+          <ThemeCards value={props.theme} onChange={handleSelectBuiltInTheme} label={t("shelfMenu.theme")} disabled={busy}
+            custom={props.customThemes} onEditCustom={setEditingThemeId} layout="grid" />
+          {editingIndex >= 0 && props.customThemes && (
+            <CustomThemeEditor theme={props.customThemes.themes[editingIndex]} index={editingIndex} controls={props.customThemes}
+              onDone={() => setEditingThemeId(null)} />
+          )}
         </div>
-      )}
-      <ThemeCards value={props.theme} onChange={handleSelectBuiltInTheme} label={t("shelfMenu.theme")} disabled={busy}
-        custom={props.customThemes} onEditCustom={setEditingThemeId} layout="grid" />
-      {editingIndex >= 0 && props.customThemes && (
-        <CustomThemeEditor theme={props.customThemes.themes[editingIndex]} index={editingIndex} controls={props.customThemes}
-          onDone={() => setEditingThemeId(null)} />
-      )}
-    </div>
-    <SettingsSwitchRow title={t("shelfMenu.motion.reduce")} detail={t("shelfMenu.motion.reduce.detail")}
-      checked={uiMotion === "reduced"} onChange={(reduce) => setUiMotion(reduce ? "reduced" : "full")} />
-    <Segmented label={language.label} icon={LANGUAGE_ICON} value={language.preference} onChange={(value) => language.choose(value as UiLanguagePreference)}
-      options={language.options} className="is-language" />
-    {props.onUiScaleChange && <Segmented label={t("aa.uiScale")}
-      value={UI_SCALES.find((option) => Math.abs(Number(option.value) - (props.uiScale ?? 1)) < 0.05)?.value ?? "1"}
-      onChange={(value) => props.onUiScaleChange!(Number(value))} options={UI_SCALES} />}
-    {language.error && <p className="shelf-settings-error" role="alert">{language.error}</p>}
-  </div>;
-  sections.push({ id: "appearance", title: t("shelfSettings.section.appearance"), content: appearance });
+        <Segmented
+          label={t("shelfSettings.appearance.shelfStyle")}
+          tip={t("shelfSettings.appearance.shelfStyle.hint")}
+          value={shelfStyle}
+          onChange={handleShelfStyleChange}
+          options={[
+            { value: "ledge", label: t("shelfSettings.appearance.shelfStyle.ledge") },
+            { value: "gallery", label: t("shelfSettings.appearance.shelfStyle.gallery") },
+          ]}
+        />
+        <SettingsSwitchRow title={t("shelfMenu.motion.reduce")} detail={t("shelfMenu.motion.reduce.detail")}
+          checked={uiMotion === "reduced"} onChange={(reduce) => setUiMotion(reduce ? "reduced" : "full")} />
+        <Segmented label={language.label} icon={LANGUAGE_ICON} value={language.preference} onChange={(value) => language.choose(value as UiLanguagePreference)}
+          options={language.options} className="is-language" />
+        {props.onUiScaleChange && <Segmented label={t("aa.uiScale")}
+          value={UI_SCALES.find((option) => Math.abs(Number(option.value) - (props.uiScale ?? 1)) < 0.05)?.value ?? "1"}
+          onChange={(value) => props.onUiScaleChange!(Number(value))} options={UI_SCALES} />}
+        {language.error && <p className="shelf-settings-error" role="alert">{language.error}</p>}
+      </div>
+    ),
+  });
   if (readingTitles.length > 0) {
-    sections.push({ id: "reading", title: t("shelfSettings.section.reading"), grouped: true,
-      content: <ReadingSettingsContent {...readingProps} /> });
+    sections.push({
+      id: "reading",
+      title: t("shelfSettings.section.reading"),
+      grouped: true,
+      render: () => {
+        const readingProps: ReadingSettingsProps = {
+          tapRegions: props.tapRegions,
+          onTapRegionsChange: props.onTapRegionsChange,
+          tapRegionsScrollMode: props.tapRegionsScrollMode,
+          readingMode: props.readingMode,
+          illustrationLayout: props.illustrationLayout,
+          onIllustrationLayoutChange: props.onIllustrationLayoutChange,
+          keepScreenOnWhileReading: props.keepScreenOnWhileReading,
+          onKeepScreenOnWhileReadingChange: props.onKeepScreenOnWhileReadingChange,
+          volumeKeyTurn: props.volumeKeyTurn,
+          onVolumeKeyTurnChange: props.onVolumeKeyTurnChange,
+          volumeKeyReverse: props.volumeKeyReverse,
+          onVolumeKeyReverseChange: props.onVolumeKeyReverseChange,
+          hideReaderSystemStatusBar: props.hideReaderSystemStatusBar,
+          onHideReaderSystemStatusBarChange: props.onHideReaderSystemStatusBarChange,
+          batteryIndicatorEnabled: props.batteryIndicatorEnabled,
+          onBatteryIndicatorChange: props.onBatteryIndicatorChange,
+          returnPromptAutoHide: props.returnPromptAutoHide,
+          onReturnPromptAutoHideChange: props.onReturnPromptAutoHideChange,
+          titlebarAutoHide: props.titlebarAutoHide,
+          onTitlebarAutoHideChange: props.onTitlebarAutoHideChange,
+          preloadNextChapter: props.preloadNextChapter,
+          onPreloadNextChapterChange: props.onPreloadNextChapterChange,
+          seamlessChapterTurn: props.seamlessChapterTurn,
+          onSeamlessChapterTurnChange: props.onSeamlessChapterTurnChange,
+        };
+        return <ReadingSettingsContent {...readingProps} />;
+      },
+    });
   }
   sections.push({
     id: "ai",
     title: t("byokAi.settings.title"),
     navTitle: t("byokAi.toolbar.title"),
-    content: <ByokAiSettingsPanel />,
+    render: () => <ByokAiSettingsPanel />,
   });
   sections.push({
     id: "extensions",
     title: t("extensions.sectionTitle"),
     navTitle: t("extensions.navTitle"),
-    content: <ExtensionsSettingsPanel warm={Boolean(props.warm)} />,
+    render: () => <ExtensionsSettingsPanel warm={Boolean(props.warm)} />,
   });
   if (libraryServices) {
     sections.push({
       id: "bangumi",
       title: t("bookReview.bangumi.sectionTitle"),
       navTitle: t("bookReview.bangumi.navTitle"),
-      content: <BangumiSettingsPanel active={!props.warm && props.open} />,
+      render: () => <BangumiSettingsPanel active={!props.warm && props.open} />,
     });
-    sections.push({ id: "data", title: t("shelfSettings.section.data"),
-      content: <div className="shelf-settings-card is-list">{dataRows}</div> });
+    sections.push({
+      id: "data",
+      title: t("shelfSettings.section.data"),
+      render: () => {
+        const dataRows = [
+          capabilities.supportsLanTransfer && props.onOpenLanTransfer ? <SettingsRow key="lan" icon={ROW_ICONS.lan} title={t("shelfMenu.lan")} detail={t("shelfMenu.lan.detail")}
+            disabled={!props.lanTransferActive && (busy || props.importActive || props.saveFileActive)} onClick={() => props.onOpenLanTransfer!()} /> : null,
+          <SettingsRow key="export" icon={ROW_ICONS.export} title={t("shelfMenu.export")} detail={t("shelfMenu.export.detail")}
+            disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportArchive} />,
+          props.onExportAllBooks ? <SettingsRow key="exportBooks" icon={ROW_ICONS.export} title={t("bookExport.all")} tip={t("bookExport.all.detail")}
+            disabled={archiveBusy || props.bookCount === 0} onClick={props.onExportAllBooks} /> : null,
+          <SettingsRow key="import" icon={ROW_ICONS.import} title={t("shelfMenu.importArchive")} detail={t("shelfMenu.importArchive.detail")}
+            disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportArchive} />,
+          props.onExportSettingsBackup && <SettingsRow key="exportSettings" icon={ROW_ICONS.export} title={t("shelfSettings.backup.export")}
+            detail={t("shelfSettings.backup.export.detail")} disabled={archiveBusy} onClick={props.onExportSettingsBackup} />,
+          props.onImportSettingsBackup && <SettingsRow key="importSettings" icon={ROW_ICONS.import} title={t("shelfSettings.backup.import")}
+            detail={t("shelfSettings.backup.import.detail")} disabled={archiveBusy} onClick={props.onImportSettingsBackup} />,
+          props.onImportLegacyArchive ? <SettingsRow key="legacy" icon={ROW_ICONS.import} title={t("shelfMenu.importLegacy")} detail={t("shelfMenu.importLegacy.detail")}
+            disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportLegacyArchive} /> : null,
+          props.onImportReadest ? <SettingsRow key="readest" icon={ROW_ICONS.import} title={t("readestImport.entry")} tip={t("readestImport.entry.detail")}
+            disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportReadest} /> : null,
+          props.onImportKoreader ? <SettingsRow key="koreader" icon={ROW_ICONS.import} title={t("koreaderImport.entry")} tip={t("koreaderImport.entry.detail")}
+            disabled={archiveBusy || props.importArchiveDisabled} onClick={props.onImportKoreader} /> : null,
+          props.onRefreshBookMetadata && <div key="metadata" className="shelf-settings-row is-metadata">
+            <span className="shelf-settings-row-icon">{ROW_ICONS.scan}</span>
+            <span className="shelf-settings-row-text">
+              <strong className="shelf-settings-inline-head">
+                <span>{t("shelfSettings.metadata")}</span>
+                <InfoTip text={t("shelfSettings.metadata.detail")} />
+              </strong>
+              {metadata.message && <small role="status">{metadata.message}</small>}
+            </span>
+            <button type="button" className="ui-btn" disabled={busy || metadata.refreshing || !props.bookCount}
+              onClick={() => void metadata.refresh()}>{t(metadata.refreshing ? "shelf.metadata.refreshing" : "shelfSettings.metadata.refresh")}</button>
+          </div>,
+        ].filter(Boolean);
+        return <div className="shelf-settings-card is-list">{dataRows}</div>;
+      },
+    });
   }
   if (syncRow) {
-    sections.push({ id: "sync", title: t("cloudSync.title"),
-      content: <CloudSyncPanel active={!props.warm && props.open} localBookHashes={props.localBookHashes} /> });
+    sections.push({
+      id: "sync",
+      title: t("cloudSync.title"),
+      render: () => <CloudSyncPanel active={!props.warm && props.open} localBookHashes={props.localBookHashes} />,
+    });
   }
   if (capabilities.supportsCacheStorage || body) {
-    sections.push({ id: "storage", title: t("shelfSettings.section.storage"),
-      content: <>
+    sections.push({
+      id: "storage",
+      title: t("shelfSettings.section.storage"),
+      render: () => <>
         {library && libraryServices && <div className="shelf-settings-card is-list">
           {capabilities.supportsLibraryFolder && <SettingsRow icon={ROW_ICONS.library} title={t("shelfSettings.library")}
             detail={displayPath(library.libraryDirectory) || t("shelfSettings.library.unknown")}
@@ -500,13 +574,13 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
               onClick={() => runIndex(body.onClearIndex)}>{t("search.clearIndex")}</button>}
           </div>}
         </div>}
-      </> });
+      </>,
+    });
   }
-  const guideMode = capabilities.platform === "android" || !dialog ? "touch" : "desktop";
   sections.push({
     id: "guide",
     title: t("shelfSettings.section.guide"),
-    content: (
+    render: () => (
       <ReaderGuidePanel
         mode={guideMode}
         supportsFullscreen={guideMode === "desktop"}
@@ -516,13 +590,16 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       />
     ),
   });
-  sections.push({ id: "about", title: t("shelfSettings.section.about"),
-    content: <AboutInfo initialSponsorsOpen={props.initialSponsorsOpen}
+  sections.push({
+    id: "about",
+    title: t("shelfSettings.section.about"),
+    render: () => <AboutInfo initialSponsorsOpen={props.initialSponsorsOpen}
       sponsorsOpenRequestNonce={props.sponsorsOpenRequestNonce}
       onReopenWhatsNew={props.onReopenWhatsNew}>
       {props.onOpenDiagnostics && libraryServices && <SettingsRow icon={ROW_ICONS.log} title={t("shelfSettings.diagnostics")}
         detail={t("shelfSettings.diagnostics.detail")} onClick={props.onOpenDiagnostics} />}
-    </AboutInfo> });
+    </AboutInfo>,
+  });
 
   const current = sections.find((item) => item.id === section) ?? null;
   const closeButton = <button type="button" className="shelf-settings-icon-btn" onClick={props.onClose} aria-label={t("shelfSettings.close")}>
@@ -534,7 +611,10 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
 
   let content: ReactNode;
   if (twoPane) {
-    content = <div className={split ? "shelf-settings-split" : "shelf-settings-window"} role="dialog" aria-modal="true" aria-label={t("shelfSettings.title")}>
+    content = <div className={split ? "shelf-settings-split" : "shelf-settings-window"}
+      role={preparedHidden ? undefined : "dialog"}
+      aria-modal={preparedHidden ? undefined : true}
+      aria-label={t("shelfSettings.title")}>
       <nav className="shelf-settings-nav" aria-label={t("shelfSettings.nav")}>
         {split ? (
           <div className="shelf-settings-nav-head">
@@ -561,8 +641,8 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           </div>
         </header>
         {props.warm === "pages"
-          ? sections.map((item) => <div className="shelf-settings-scroll is-warm-pane" key={item.id}><div className="shelf-settings-pane-inner">{item.content}</div></div>)
-          : <div className="shelf-settings-scroll is-pane" key={current?.id}><div className="shelf-settings-pane-inner">{current?.content}</div></div>}
+          ? sections.map((item) => <div className="shelf-settings-scroll is-warm-pane" key={item.id}><div className="shelf-settings-pane-inner">{item.render()}</div></div>)
+          : <div className="shelf-settings-scroll is-pane" key={current?.id}><div className="shelf-settings-pane-inner">{current?.render()}</div></div>}
       </section>
     </div>;
   } else {
@@ -632,13 +712,16 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
           {backButton(onBack, t("shelfSettings.back"))}
           <h2>{item.title}</h2>
         </header>
-        <div className="shelf-settings-scroll"><section className="shelf-settings-section">{item.content}</section></div>
+        <div className="shelf-settings-scroll"><section className="shelf-settings-section">{item.render()}</section></div>
       </section>;
     const pageSection = lastSectionRef.current ? sectionById.get(lastSectionRef.current) ?? null : null;
     const homeMotion = covered ? " is-covered" : stacked ? " is-returned" : "";
     content = <>
-      <section className={`shelf-settings-sheet is-home${homeMotion}`} role="dialog" aria-modal="true" aria-label={t("shelfSettings.title")}
-        aria-hidden={covered || undefined}>
+      <section className={`shelf-settings-sheet is-home${homeMotion}`}
+        role={preparedHidden ? undefined : "dialog"}
+        aria-modal={preparedHidden ? undefined : true}
+        aria-label={t("shelfSettings.title")}
+        aria-hidden={preparedHidden || covered || undefined}>
         <header className="shelf-settings-head">
           {backButton(props.onClose, t("shelfSettings.back"))}
           <h2>{t("shelfSettings.title")}</h2>
@@ -656,7 +739,7 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
               <div className="shelf-settings-card is-list">
                 {items.map((item) => <SettingsRow key={item.id} icon={SECTION_ICONS[item.id]} title={item.navTitle ?? item.title}
                   detail={entryDetail(item.id)} dot={entryDot(item.id)}
-                  action={item.id === "sync" && !props.warm ? <CloudSyncQuickAction /> : undefined}
+                  action={item.id === "sync" && !props.warm && !preparedHidden ? <CloudSyncQuickAction /> : undefined}
                   onClick={() => openSection(item.id)} />)}
               </div>
             </section>;
@@ -665,15 +748,20 @@ export function ShelfSettingsPage(props: ShelfSettingsPageProps) {
       </section>
       {props.warm === "pages"
         ? sections.map((item) => subPage(item, " is-warm", () => undefined, false))
-        : pushed.present && pageSection && subPage(pageSection, pushed.closing ? " is-leaving" : "", () => setSection(null), true)}
+        : !preparedHidden && pushed.present && pageSection && subPage(pageSection, pushed.closing ? " is-leaving" : "", () => setSection(null), true)}
     </>;
   }
 
-  return <div className={`shelf-settings-layer is-${props.presentation}${closing ? " is-closing" : ""}`}>
-    {dialog && <div className="shelf-settings-backdrop" aria-hidden="true" onClick={props.onClose} />}
+  const preparedClass = preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : "";
+  return <div
+    className={`shelf-settings-layer is-${props.presentation}${closing ? " is-closing" : ""}${preparedClass}`}
+    aria-hidden={preparedHidden || undefined}
+    {...(preparedHidden ? { inert: "" } : {})}
+  >
+    {dialog && <div className="shelf-settings-backdrop" aria-hidden="true" onClick={preparedHidden ? undefined : props.onClose} />}
     {content}
-    <CacheStoragePanel open={cacheOpen} onClose={() => setCacheOpen(false)} />
-    {library && <LibraryLocationPanel open={locationOpen} library={library}
+    {!preparedHidden && <CacheStoragePanel open={cacheOpen} onClose={() => setCacheOpen(false)} />}
+    {!preparedHidden && library && <LibraryLocationPanel open={locationOpen} library={library}
       blocked={busy || Boolean(props.importActive || props.saveFileActive || props.lanTransferActive)}
       onChanged={() => props.onLibraryLocationChanged?.()} onRunningChange={(running) => { locationRunningRef.current = running; }}
       onClose={() => setLocationOpen(false)} />}

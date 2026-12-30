@@ -70,6 +70,11 @@
   /* Line icons draw at this many screen pixels whatever their viewBox or size. */
   --icon-stroke: 1.5px;
 
+  /* Uniform outer icon container slots for menus and lists: every leading icon
+     sits centered inside a fixed square flex-none box so differing glyph aspect
+     ratios never shift neighboring text columns or break vertical rhythm. */
+  --icon-slot-menu: 34px;
+
   /* Panel outlines and separators: one device pixel on high-density screens.
      Controls keep 1px borders; their selected states draw on them. */
   --hairline: 1px;

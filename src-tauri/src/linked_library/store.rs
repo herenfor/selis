@@ -1161,7 +1161,7 @@ where
         .partition(|record| target_set.contains(record.content_hash.as_str()));
     save_records_at(root, &remaining_records)?;
     if let Some(mut organization) = organization {
-        organization.state.books.retain(|hash, _| !target_set.contains(hash.as_str()));
+        organization.state.retain_books(|hash| !target_set.contains(hash));
         save_organization_file(&organization_path, &organization)?;
     }
     let remaining_bindings: Vec<_> = bindings.iter().filter(|binding| !target_set.contains(binding.content_hash.as_str())).cloned().collect();

@@ -10,6 +10,7 @@ import {
   buildNoteHighlightCss,
   groupNoteHighlights,
   LEGACY_NOTE_HIGHLIGHT_NAME,
+  NOTE_HIGHLIGHT_STYLE_ATTR,
   writeNoteHighlightStyle,
   type NoteHighlightGroup,
 } from "../noteHighlights";
@@ -46,6 +47,7 @@ import {
 } from "./helpers";
 
 export interface SelectionAndHighlightsHost {
+  invalidateSnapshot?(): void;
   iframe: HTMLIFrameElement;
   viewer: HTMLElement | null;
   contentDoc: Document | null;
@@ -337,8 +339,11 @@ export function clearPaginatorNoteHighlights(host: SelectionAndHighlightsHost): 
   const groups = host.noteHighlightGroups;
   host.noteHighlightGroups = [];
   if (!highlights) return;
-  highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
-  for (const group of groups) highlights.delete(group.name);
+  let removed = highlights.delete(LEGACY_NOTE_HIGHLIGHT_NAME);
+  for (const group of groups) {
+    if (highlights.delete(group.name)) removed = true;
+  }
+  if (removed) host.invalidateSnapshot?.();
 }
 
 export function applyPaginatorNoteHighlights(
@@ -357,6 +362,7 @@ export function applyPaginatorNoteHighlights(
   if (!highlights || !HighlightCtor) {
     return "unsupported";
   }
+  const hadGroups = host.noteHighlightGroups.length > 0;
   clearPaginatorNoteHighlights(host);
   const registered: NoteHighlightGroup<ReaderNoteForPaginator>[] = [];
   for (const group of groupNoteHighlights(host.notes)) {
@@ -374,7 +380,14 @@ export function applyPaginatorNoteHighlights(
     registered.push(group);
   }
   host.noteHighlightGroups = registered;
-  writeNoteHighlightStyle(doc, buildNoteHighlightCss(registered, host.settings.theme));
+  if (registered.length > 0) host.invalidateSnapshot?.();
+  if (
+    registered.length > 0 ||
+    hadGroups ||
+    Boolean(doc.querySelector?.(`style[data-reader="${NOTE_HIGHLIGHT_STYLE_ATTR}"]`))
+  ) {
+    writeNoteHighlightStyle(doc, buildNoteHighlightCss(registered, host.settings.theme));
+  }
   return "applied";
 }
 
@@ -482,6 +495,7 @@ export function setPaginatorTtsHighlight(
   const range = buildTtsRange(doc, map, startOffset, endOffset);
   if (!range) return false;
   host.ttsHighlightSpan = { start: startOffset, end: endOffset };
+  host.invalidateSnapshot?.();
   applyTtsHighlight(doc, [range]);
   if (options?.reveal) {
     if (host.scrollMode) {
@@ -516,6 +530,7 @@ export function resolvePaginatorTtsContentY(
 }
 
 export function clearPaginatorTtsHighlight(host: SelectionAndHighlightsHost): void {
+  if (host.ttsHighlightSpan) host.invalidateSnapshot?.();
   host.ttsHighlightSpan = null;
   clearTtsHighlight(host.contentDoc);
 }
@@ -525,14 +540,17 @@ export function reapplyPaginatorTtsHighlight(host: SelectionAndHighlightsHost): 
   const map = ensurePaginatorTtsTextMap(host);
   if (!map) {
     clearTtsHighlight(host.contentDoc);
+    host.invalidateSnapshot?.();
     return;
   }
   const range = buildTtsRange(host.contentDoc, map, host.ttsHighlightSpan.start, host.ttsHighlightSpan.end);
   if (range) applyTtsHighlight(host.contentDoc, [range]);
   else clearTtsHighlight(host.contentDoc);
+  host.invalidateSnapshot?.();
 }
 
 export function clearPaginatorSearchHighlight(host: SelectionAndHighlightsHost): void {
+  if (host.searchHighlightTarget) host.invalidateSnapshot?.();
   host.searchHighlightTarget = null;
   clearSearchHighlight(host.contentDoc);
 }
@@ -566,18 +584,22 @@ export function reapplyPaginatorSearchHighlight(host: SelectionAndHighlightsHost
   if (!doc || !index) {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+    host.invalidateSnapshot?.();
     return;
   }
   const resolved = resolveRequestedSearchTarget(host, index, host.searchHighlightTarget);
   if (!resolved?.ranges) {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+    host.invalidateSnapshot?.();
     return;
   }
   const result = applySearchHighlight(doc, resolved.ranges);
   if (result === "unsupported") {
     clearSearchHighlight(doc);
     host.searchHighlightTarget = null;
+  } else {
+    host.invalidateSnapshot?.();
   }
 }
 
@@ -644,6 +666,7 @@ export function navigatePaginatorToSearchTarget(
   const candidate = candidateForTextOffset(index, anchorOffset);
   syncFragmentHash(host.iframe.contentWindow, "");
   host.commitWithinChapterPage(page, candidate, { preserveCandidate: true });
+  host.invalidateSnapshot?.();
   const applied = applySearchHighlight(doc, ranges);
   if (applied === "unsupported") {
     clearPaginatorSearchHighlight(host);
@@ -713,6 +736,7 @@ export function applyPaginatorPendingPreciseNavigation(
       reportPreciseNavigationStatus(host, request, "unsupported-highlight", true);
       return "unsupported-highlight";
     }
+    host.invalidateSnapshot?.();
     host.searchHighlightTarget = {
       requestId: request.requestId,
       textHits: cloneExactTextHits(request.textHits),
@@ -739,6 +763,7 @@ export function applyPaginatorPendingPreciseNavigation(
     reportPreciseNavigationStatus(host, request, "unsupported-highlight", true);
     return "unsupported-highlight";
   }
+  host.invalidateSnapshot?.();
   host.searchHighlightTarget = {
     requestId: request.requestId,
     textHits: cloneExactTextHits(request.textHits),
@@ -787,6 +812,7 @@ export function applyPaginatorSearchTargetHighlight(
   const { ranges } = resolved;
   host.cancelPendingAnchorSample?.();
   clearPaginatorSearchHighlight(host);
+  host.invalidateSnapshot?.();
   const applied = applySearchHighlight(doc, ranges);
   if (applied === "unsupported") {
     clearPaginatorSearchHighlight(host);

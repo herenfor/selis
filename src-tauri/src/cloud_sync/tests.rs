@@ -162,7 +162,7 @@ fn own_cloud_history_survives_cache_loss_local_delete_and_reimport() {
         } }
     });
     let mut state = parse_portable_state_value(value.clone()).unwrap();
-    state.schema_version = 10;
+    state.schema_version = STATE_VERSION;
     value["preferences"] = json!({ "theme": "dark", "fontSizePx": 22.0 });
     let with_preferences = parse_portable_state_value(value).unwrap();
     let own = file(A, with_preferences.clone());
@@ -379,14 +379,14 @@ fn reused_remote_event_is_reconciled_without_discarding_devices() {
 fn source_formats_cloud_preserves_state_four_and_reads_old_three() {
     let hash = "a".repeat(64);
     let old = file(A, book(A, &hash, 20));
-    assert_eq!(parse_device(&old, SPACE, A).unwrap().state_schema_version, 10);
+    assert_eq!(parse_device(&old, SPACE, A).unwrap().state_schema_version, STATE_VERSION);
     let mut state = book(A, &hash, 40);
     state.schema_version = 4;
     state.books.get_mut(&hash).unwrap().metadata.value.file_name = "原始编码.txt".into();
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
-    assert_eq!(parsed.state_schema_version, 10);
-    state.schema_version = 10;
+    assert_eq!(parsed.state_schema_version, STATE_VERSION);
+    state.schema_version = STATE_VERSION;
     assert_eq!(parsed.state, state);
     let mut future: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     future["state"]["schemaVersion"] = json!(STATE_VERSION + 1);
@@ -402,8 +402,8 @@ fn fb2_cloud_uses_state_five_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 10);
-    state.schema_version = 10;
+    assert_eq!(parsed.state_schema_version, STATE_VERSION);
+    state.schema_version = STATE_VERSION;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(4);
@@ -420,8 +420,8 @@ fn kindle_cloud_uses_state_seven_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 10);
-    state.schema_version = 10;
+    assert_eq!(parsed.state_schema_version, STATE_VERSION);
+    state.schema_version = STATE_VERSION;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(6);
@@ -444,8 +444,8 @@ fn highlight_cloud_uses_state_six_without_changing_the_outer_format() {
     let bytes = file(A, state.clone());
     let parsed = parse_device(&bytes, SPACE, A).unwrap();
     assert_eq!(parsed.format_version, 2);
-    assert_eq!(parsed.state_schema_version, 10);
-    state.schema_version = 10;
+    assert_eq!(parsed.state_schema_version, STATE_VERSION);
+    state.schema_version = STATE_VERSION;
     assert_eq!(parsed.state, state);
     let mut wrong: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     wrong["stateSchemaVersion"] = json!(3);
@@ -455,13 +455,15 @@ fn highlight_cloud_uses_state_six_without_changing_the_outer_format() {
 
 #[test]
 fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter() {
-    use crate::library_organization::{CustomShelfKind, CustomShelfState, Register, Stamp};
+    use crate::library_organization::{CustomShelfKind, CustomShelfState, FolderState, Register, Stamp};
     use crate::portable_state::{select_local_import, ReadingActivityBucket};
     use std::collections::BTreeMap;
 
     let hash_a = "a".repeat(64);
     let hash_b = "b".repeat(64);
     let shelf_id = "00000000-0000-4000-8000-000000000050";
+    let folder_id = "00000000-0000-4000-8000-000000000051";
+    let stamp = |counter| Stamp { device_id: A.into(), counter };
 
     let mut state_a = book(A, &hash_a, 30);
     state_a.organization.shelves.insert(
@@ -480,6 +482,18 @@ fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter
             books: BTreeMap::from([
                 (hash_a.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
                 (hash_b.clone(), Register { value: true, stamp: Stamp { device_id: A.into(), counter: 2 } }),
+            ]),
+            folders: BTreeMap::from([(
+                folder_id.into(),
+                FolderState {
+                    name: Register { value: "Series".into(), stamp: stamp(3) },
+                    parent_id: Some(Register { value: None, stamp: stamp(3) }),
+                    deleted: None,
+                },
+            )]),
+            book_folders: BTreeMap::from([
+                (hash_a.clone(), Register { value: Some(folder_id.into()), stamp: stamp(4) }),
+                (hash_b.clone(), Register { value: None, stamp: stamp(50) }),
             ]),
             deleted: None,
         },
@@ -510,7 +524,7 @@ fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter
             ]),
         )]),
     );
-    state_a.schema_version = 10;
+    state_a.schema_version = STATE_VERSION;
     let bytes_a = file(A, state_a);
 
     // Device B only holds hash_a locally (C6: hash_b is unbound locally).
@@ -543,19 +557,143 @@ fn v10_cloud_syncs_custom_shelves_and_per_device_reading_activity_with_c6_filter
     )
     .unwrap();
     // Full cloud state preserves both devices' reading buckets and both hashes on the shelf.
-    assert_eq!(plan.full.schema_version, 10);
+    assert_eq!(plan.full.schema_version, STATE_VERSION);
     assert_eq!(plan.full.organization.shelves[shelf_id].books.len(), 2);
+    let full_shelf = &plan.full.organization.shelves[shelf_id];
+    assert_eq!(full_shelf.book_folders[&hash_b].value, None);
     assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_a].seconds, 120);
     assert_eq!(plan.full.reading_activity[A]["2026-10-12"][&hash_b].seconds, 60);
     assert_eq!(plan.full.reading_activity[B]["2026-10-12"][&hash_a].seconds, 90);
     // C6 local filter keeps the shelf and hash_a, but drops unbound hash_b from shelf books and reading activity.
     assert!(plan.apply_to_local);
-    let filtered = select_local_import(&local_b, &plan.full, &local_bound, &BTreeSet::new()).unwrap().state;
+    let selection = select_local_import(&local_b, &plan.full, &local_bound, &BTreeSet::new()).unwrap();
+    assert_eq!(selection.received_organization_counter, 50);
+    let filtered = selection.state;
     let local_shelf = &filtered.organization.shelves[shelf_id];
     assert_eq!(local_shelf.name.value, "轻小说");
     assert!(local_shelf.books.contains_key(&hash_a));
     assert!(!local_shelf.books.contains_key(&hash_b));
+    assert_eq!(local_shelf.folders, full_shelf.folders);
+    assert_eq!(local_shelf.book_folders.len(), 1);
+    assert_eq!(local_shelf.book_folders[&hash_a].value.as_deref(), Some(folder_id));
     assert_eq!(filtered.reading_activity[A]["2026-10-12"].len(), 1);
     assert!(filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_a));
     assert!(!filtered.reading_activity[A]["2026-10-12"].contains_key(&hash_b));
+}
+
+#[test]
+fn smart_shelf_placements_are_filtered_even_without_membership_or_main_entries() {
+    let hash = "a".repeat(64);
+    let other = "b".repeat(64);
+    let stamp = json!({"deviceId": A, "counter": 5});
+    let mut remote = parse_portable_state_value(json!({
+        "schemaVersion": 12, "books": {},
+        "organization": {"schemaVersion": 4, "folders": {}, "books": {}, "shelves": { C: {
+            "name": {"value": "Smart", "stamp": stamp},
+            "kind": {"value": "smart", "stamp": stamp},
+            "bookFolders": {
+                (hash.clone()): {"value": null, "stamp": stamp},
+                (other.clone()): {"value": null, "stamp": stamp}
+            }
+        }}}
+    })).unwrap();
+    let local = book(B, &hash, 20);
+    let selection = select_local_import(&local, &remote, &BTreeSet::from([hash.clone()]), &BTreeSet::new()).unwrap();
+    let kept = &selection.state.organization.shelves[C].book_folders;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[&hash].value, None);
+
+    // Forgetting a cached assignment alone still invalidates the seen generation.
+    let excluded = BTreeSet::from([other]);
+    assert!(storage::exclude_books(&mut remote, &excluded));
+    assert_eq!(&remote.organization.shelves[C].book_folders, kept);
+    assert!(!storage::exclude_books(&mut remote, &excluded));
+}
+
+#[test]
+fn v12_cloud_sync_imports_legacy_v10_v11_peers_and_blocks_future_org_versions() {
+    let hash = "a".repeat(64);
+    let shelf_id = "00000000-0000-4000-8000-000000000060";
+    let stamp = json!({"deviceId": A, "counter": 3});
+
+    // Simulate a v0.4.40 peer publishing stateSchemaVersion=11 with org v3 shelf + book review.
+    let v11_device_json = serde_json::to_vec(&json!({
+        "format": DEVICE_FORMAT,
+        "formatVersion": FORMAT_VERSION,
+        "stateSchemaVersion": 11,
+        "spaceId": SPACE,
+        "installationId": A,
+        "writerNonce": NONCE,
+        "deviceLabel": "v0.4.40 peer",
+        "appVersion": "0.4.40",
+        "publishedAtMs": 1000,
+        "state": {
+            "schemaVersion": 11,
+            "books": {
+                (hash.clone()): {
+                    "metadata": {
+                        "value": { "title": "Legacy Book", "creator": "Author", "fileName": "book.epub", "addedAtMs": 1000 },
+                        "stamp": { "deviceId": A, "counter": 1 }
+                    },
+                    "progress": { "versions": [] },
+                    "bookmarks": {},
+                    "notes": {},
+                    "review": {
+                        "value": { "rating": 8, "comment": "Good", "updatedAtMs": 1000 },
+                        "stamp": { "deviceId": A, "counter": 2 }
+                    }
+                }
+            },
+            "organization": {
+                "schemaVersion": 3,
+                "folders": {},
+                "books": {},
+                "shelves": {
+                    shelf_id: {
+                        "name": { "value": "LegacyShelf", "stamp": stamp },
+                        "kind": { "value": "manual", "stamp": stamp },
+                        "createdAtMs": 1000,
+                        "books": { (hash.clone()): { "value": true, "stamp": stamp } }
+                    }
+                }
+            }
+        }
+    }))
+    .unwrap();
+
+    let parsed = parse_device(&v11_device_json, SPACE, A).unwrap();
+    assert_eq!(parsed.state_schema_version, 11);
+    assert_eq!(parsed.state.organization.schema_version, 4);
+    assert_eq!(parsed.state.books[&hash].review.as_ref().unwrap().value.as_ref().unwrap().rating, Some(8));
+
+    let plan = plan_round(
+        &writer(B),
+        None,
+        &empty(),
+        &BTreeSet::from([hash.clone()]),
+        OwnRemote::Absent,
+        &[RemoteFile { installation_id: A, json: &v11_device_json }],
+    )
+    .unwrap();
+    assert!(plan.issues.is_empty());
+    assert_eq!(plan.full.schema_version, 12);
+    assert_eq!(plan.full.organization.shelves[shelf_id].name.value, "LegacyShelf");
+
+    // A future org v5 payload must abort with UnsupportedSyncVersion before DTO decoding.
+    let mut future_org: serde_json::Value = serde_json::from_slice(&v11_device_json).unwrap();
+    future_org["state"]["organization"]["schemaVersion"] = json!(5);
+    future_org["state"]["organization"]["futureField"] = json!(true);
+    let future_bytes = serde_json::to_vec(&future_org).unwrap();
+    assert_eq!(
+        parse_device(&future_bytes, SPACE, A).unwrap_err(),
+        SyncError::UnsupportedSyncVersion
+    );
+
+    // A v11 peer with org v3 must reject custom-shelf folders/bookFolders as InvalidData.
+    let mut bad_v3_shelf: serde_json::Value = serde_json::from_slice(&v11_device_json).unwrap();
+    bad_v3_shelf["state"]["organization"]["shelves"][shelf_id]["folders"] = json!({});
+    assert_eq!(
+        parse_device(&serde_json::to_vec(&bad_v3_shelf).unwrap(), SPACE, A).unwrap_err(),
+        SyncError::InvalidData
+    );
 }

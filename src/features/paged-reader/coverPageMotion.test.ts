@@ -1,7 +1,8 @@
 import { parseHTML } from "linkedom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CoverPageMotion } from "./coverPageMotion";
+import { CoverPageMotion } from "../../render/coverPageMotion";
 import { desktopSettlePlan, settlePlan } from "../../render/pageMotion";
+import { interactionBusy } from "../../platform/cloudSyncActivity";
 
 interface FakeAnimationRun {
   frames: Keyframe[];
@@ -151,6 +152,8 @@ describe("CoverPageMotion (pure compositor driver)", () => {
     const layer = f.document.querySelector("[data-reader-cover-layer]") as HTMLElement;
     const shadow = f.document.querySelector("[data-reader-cover-shadow]") as HTMLElement;
     expect(layer).not.toBeNull();
+    expect(layer.querySelectorAll("[id]")).toHaveLength(0);
+    expect(layer.querySelector("[data-reader-viewer-clone]")).not.toBeNull();
     expect(layer.style.getPropertyValue("transform")).toBe("translate3d(-300px, 0, 0)");
     expect(layer.style.getPropertyValue("background-color")).toBe("rgb(250, 248, 240)");
     expect(shadow.getAttribute("data-reader-cover-shadow")).toBe("next");
@@ -162,13 +165,16 @@ describe("CoverPageMotion (pure compositor driver)", () => {
 
     // Release -> pure WAAPI compositor animation finishes cleanly and detaches cover layer.
     const done = vi.fn();
+    expect(interactionBusy()).toBe(false);
     f.driver.animateTo(800, settlePlan(500, 1.0), done);
+    expect(interactionBusy()).toBe(true);
     expect(f.runs).toHaveLength(1);
     expect(f.runs[0].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
     expect(f.runs[0].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
 
     f.runs[0].finish();
     await flush();
+    expect(interactionBusy()).toBe(false);
     expect(done).toHaveBeenCalledTimes(1);
     expect(f.driver.active).toBe(false);
     expect(f.writeRest).toHaveBeenLastCalledWith(800);
@@ -300,6 +306,68 @@ describe("CoverPageMotion (pure compositor driver)", () => {
     f.runs[2].finish();
     await flush();
     expect(finalDone).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(0);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+  });
+
+  it("steps cleanly through every consecutive seam on rapid multi-page inputs without skipping intermediate leaves", async () => {
+    const f = createFixture({ progression: "ltr", width: 800, pages: 5 });
+    cleanups.push(f.cleanup);
+
+    // Start page 0 -> page 1, then rapidly request page 3 (2400) while mid-flight at -300px.
+    f.driver.animateTo(800, desktopSettlePlan(800, 800), vi.fn());
+    const initialLayer = f.document.querySelector("[data-reader-cover-layer]");
+    f.setComputedTransform("translate3d(-300px, 0, 0)");
+
+    const forwardDone = vi.fn();
+    f.driver.animateTo(2400, desktopSettlePlan(2100, 800), forwardDone);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBe(initialLayer);
+    expect(f.runs).toHaveLength(2);
+    // Segment 1: finish page 0 -> page 1 seam (-300px -> -800px).
+    expect(f.runs[1].frames[0].transform).toBe("translate3d(-300px, 0, 0)");
+    expect(f.runs[1].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    // Segment 2: MUST retarget to page 1 -> page 2 (preview 1600), NOT skip straight to page 2 -> 3!
+    f.runs[1].finish();
+    await flush();
+    expect(f.preview).toHaveBeenLastCalledWith(1600);
+    expect(f.runs).toHaveLength(3);
+    expect(f.runs[2].frames[0].transform).toBe("translate3d(0px, 0, 0)");
+    expect(f.runs[2].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+    expect(forwardDone).not.toHaveBeenCalled();
+
+    // Segment 3: retarget to page 2 -> page 3 (preview 2400) and finish cleanly.
+    f.runs[2].finish();
+    await flush();
+    expect(f.preview).toHaveBeenLastCalledWith(2400);
+    expect(f.runs).toHaveLength(4);
+    expect(f.runs[3].frames[0].transform).toBe("translate3d(0px, 0, 0)");
+    expect(f.runs[3].frames.at(-1)?.transform).toBe("translate3d(-800px, 0, 0)");
+
+    f.runs[3].finish();
+    await flush();
+    expect(forwardDone).toHaveBeenCalledTimes(1);
+    expect(f.writeRest).toHaveBeenLastCalledWith(2400);
+    expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
+
+    // Backward multi-leaf reversal: page 3 -> page 4 mid-flight, rapidly reversed to page 0.
+    f.driver.animateTo(3200, desktopSettlePlan(800, 800), vi.fn());
+    f.setComputedTransform("translate3d(-200px, 0, 0)");
+    const backwardDone = vi.fn();
+    f.driver.animateTo(0, desktopSettlePlan(-2600, 800), backwardDone);
+    expect(f.runs.at(-1)?.frames.at(-1)?.transform).toBe("translate3d(0px, 0, 0)");
+
+    for (const expectedPreview of [1600, 800, 0]) {
+      f.runs.at(-1)!.finish();
+      await flush();
+      expect(f.preview).toHaveBeenLastCalledWith(expectedPreview);
+      expect(f.runs.at(-1)?.frames[0].transform).toBe("translate3d(0px, 0, 0)");
+      expect(f.runs.at(-1)?.frames.at(-1)?.transform).toBe("translate3d(800px, 0, 0)");
+    }
+
+    f.runs.at(-1)!.finish();
+    await flush();
+    expect(backwardDone).toHaveBeenCalledTimes(1);
     expect(f.writeRest).toHaveBeenLastCalledWith(0);
     expect(f.document.querySelector("[data-reader-cover-layer]")).toBeNull();
   });

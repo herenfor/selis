@@ -14,8 +14,21 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import type { Book } from "../../core/types";
+import {
+  createChapterSeamFullBleedFlip,
+  hasCachedFlipSpread,
+  resolveFlipAnchorIframe,
+  type ChapterSeamFlipSurface,
+} from "../../render/bookFlipFullBleed";
+import type { ChapterSeamCurlSheet } from "../../render/curlPageMotion";
+import { hasCachedCurlSpread, type CurlPageSource } from "../../render/readerViewportSnapshot";
+import {
+  PresentationSpreadWarmer,
+  type SpreadWarmMode,
+  type SpreadWarmTarget,
+} from "../../render/presentationSpreadWarmup";
 import { pageAxisSign } from "../../render/pagedDirection";
-import { normalizeTurnAnimation } from "../../render/settings";
+import { isOverlayMotion, normalizeTurnAnimation } from "../../render/settings";
 import { installPlainTap } from "../../render/plainTap";
 import { installPagedSwipe } from "../../render/pagedSwipe";
 import type { InteractionIdleGate } from "../../features/reader-runtime/interactionIdleGate";
@@ -39,6 +52,23 @@ import { normalizeWheelDeltaY, TurnIntentBuffer, WheelTurnAccumulator, type Whee
 import { allowPagedWheelTurn } from "../wheelTurnRouting";
 import { traceHandoff } from "../handoffTrace";
 import { prefersCoarsePointer, type ReaderHandle, type ReaderViewProps } from "./types";
+import { notifyExternalSeamEnded } from "./usePagedChapterSeam";
+import {
+  isOverlayPairWindowMode,
+  resolveSeamAvailability,
+} from "./presentationWarmupPlanner";
+
+/** Bounded wait for an in-flight standby layer before releasing a deferred turn intent. */
+const STANDBY_READY_WAIT_MS = 250;
+const PRESENTATION_SPREAD_WARM_TASK_KEY = "presentation-spread-warmup";
+
+function frameOfSource(src: CurlPageSource | null | undefined): HTMLIFrameElement | null {
+  return (src?.viewer?.ownerDocument?.defaultView?.frameElement as HTMLIFrameElement | null) ?? null;
+}
+
+function spreadTargetKey(layerKey: string, spineIndex: number, source: CurlPageSource): string {
+  return `${layerKey}:${spineIndex}:${source.paintRevision ?? 0}:${Math.round(source.offset)}`;
+}
 
 export interface LayerSeamEntry<TEpoch> {
   epoch: TEpoch;
@@ -64,6 +94,7 @@ export interface UsePresentationLayerSeamOptions<TEpoch extends {
   readonly props: ReaderViewProps;
   readonly ref: ForwardedRef<ReaderHandle>;
   readonly stackOn: boolean;
+  readonly spreadsShown: boolean;
   readonly plan: PresentationPlan | null;
   readonly pair: SingleLeafSpread | null;
   readonly imageSpreads: SingleLeafSpreads;
@@ -97,6 +128,7 @@ export function usePresentationLayerSeam<TEpoch extends {
     props,
     ref,
     stackOn,
+    spreadsShown,
     plan,
     pair,
     imageSpreads,
@@ -124,6 +156,17 @@ export function usePresentationLayerSeam<TEpoch extends {
   const layerHandles = useRef(new Map<string, RefObject<ReaderHandle>>());
   const layerElements = useRef(new Map<string, HTMLDivElement>());
   const renderedLayerOrder = useRef<string[]>([]);
+  const mainDisplayReadyEpoch = useRef<TEpoch | null>(null);
+  const standbyWaitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bypassPrepareWaitRef = useRef(false);
+  const [spreadWarmer] = useState(() => new PresentationSpreadWarmer());
+
+  const clearStandbyWaitTimer = useCallback((): void => {
+    if (standbyWaitTimer.current !== null) {
+      clearTimeout(standbyWaitTimer.current);
+      standbyWaitTimer.current = null;
+    }
+  }, []);
 
   const handleRefFor = (key: string): RefObject<ReaderHandle> => {
     let handleRef = layerHandles.current.get(key);
@@ -146,6 +189,8 @@ export function usePresentationLayerSeam<TEpoch extends {
   latestProps.current = props;
   const progressionRef = useRef(progression);
   progressionRef.current = progression;
+  const spreadsShownRef = useRef(spreadsShown);
+  spreadsShownRef.current = spreadsShown;
   const tapRoutingRef = useRef(tapRouting);
   tapRoutingRef.current = tapRouting;
 
@@ -282,6 +327,7 @@ export function usePresentationLayerSeam<TEpoch extends {
       seamInput.cancel();
     }
     entry.seam.dispose();
+    notifyExternalSeamEnded(entry.seam);
     for (const element of entry.revealed) delete element.dataset.seamReveal;
     for (const handle of entry.tracked) handle.revealTrack?.(null);
     delete entry.host.dataset.chapterSeam;
@@ -299,36 +345,410 @@ export function usePresentationLayerSeam<TEpoch extends {
     setClassifiedTick,
   ]);
 
-  const promoteInput = useCallback((): void => {
-    const epoch = currentEpoch.current;
-    if (!epoch || layerSeam.current || latestProps.current.inputPaused || latestProps.current.tabSuspended) return;
-    seamInput.promoted();
+  const inspectSpreadCache = useCallback((
+    current: PresentationPlan,
+    direction: 1 | -1,
+    targetKey: string,
+    mode: SpreadWarmMode,
+  ): { readonly enforce: boolean; readonly missing: SpreadWarmTarget[] } => {
+    const p = latestProps.current;
+    if (
+      typeof createImageBitmap !== "function" ||
+      p.hasPhotoBackground ||
+      p.server?.mediaCacheBudgetExceeded
+    ) {
+      return { enforce: false, missing: [] };
+    }
+    const mainHandle = layerHandles.current.get(current.mainKey)?.current;
+    const targetHandle = layerHandles.current.get(targetKey)?.current;
+    const earlierHandle = direction === 1 ? mainHandle : targetHandle;
+    const laterHandle = direction === 1 ? targetHandle : mainHandle;
+    const earlierLayerKey = direction === 1 ? current.mainKey : targetKey;
+    const laterLayerKey = direction === 1 ? targetKey : current.mainKey;
+    const earlierSpine = direction === 1 ? p.spineIndex : current.prevIndex;
+    const laterSpine = direction === 1 ? current.nextIndex : p.spineIndex;
+    const earlierSource = earlierHandle?.getCurlSource?.() ?? null;
+    const laterSource = laterHandle?.getCurlSource?.() ?? null;
+    if (!earlierSource) return { enforce: false, missing: [] };
+
+    const isSpread =
+      spreadsShownRef.current ||
+      Boolean(trackSource.current.pair) ||
+      Boolean(earlierSource.companion) ||
+      Boolean(laterSource?.companion);
+
+    if (mode === "flip") {
+      if (!isSpread || !laterSource) return { enforce: false, missing: [] };
+      const anchorIframe = resolveFlipAnchorIframe(earlierSource, laterSource, direction);
+      if (!anchorIframe) return { enforce: false, missing: [] };
+      const originSource = direction === 1 ? earlierSource : laterSource;
+      const targetSource = direction === 1 ? laterSource : earlierSource;
+      const originKey = direction === 1 ? earlierLayerKey : laterLayerKey;
+      const dstKey = direction === 1 ? laterLayerKey : earlierLayerKey;
+      const originSpine = direction === 1 ? earlierSpine : laterSpine;
+      const dstSpine = direction === 1 ? laterSpine : earlierSpine;
+      const missing: SpreadWarmTarget[] = [];
+      if (!hasCachedFlipSpread(anchorIframe, originSource, { spreadSeam: true })) {
+        missing.push({
+          key: spreadTargetKey(originKey, originSpine, originSource),
+          source: originSource,
+          anchorIframe,
+          getLatestRevision: () => layerHandles.current.get(originKey)?.current?.getCurlSource?.()?.paintRevision ?? -1,
+        });
+      }
+      if (!hasCachedFlipSpread(anchorIframe, targetSource, { spreadSeam: true })) {
+        missing.push({
+          key: spreadTargetKey(dstKey, dstSpine, targetSource),
+          source: targetSource,
+          anchorIframe,
+          getLatestRevision: () => layerHandles.current.get(dstKey)?.current?.getCurlSource?.()?.paintRevision ?? -1,
+        });
+      }
+      return { enforce: true, missing };
+    }
+
+    // Curl mode: owner iframe is the main layer's iframe that executes `takeCurlSheet`.
+    const ownerIframe = frameOfSource(direction === 1 ? earlierSource : laterSource);
+    if (!ownerIframe) return { enforce: false, missing: [] };
+    const missing: SpreadWarmTarget[] = [];
+    if (!hasCachedCurlSpread(ownerIframe, earlierSource)) {
+      missing.push({
+        key: spreadTargetKey(earlierLayerKey, earlierSpine, earlierSource),
+        source: earlierSource,
+        anchorIframe: ownerIframe,
+        getLatestRevision: () => layerHandles.current.get(earlierLayerKey)?.current?.getCurlSource?.()?.paintRevision ?? -1,
+      });
+    }
+    if (isSpread && laterSource && !hasCachedCurlSpread(ownerIframe, laterSource)) {
+      missing.push({
+        key: spreadTargetKey(laterLayerKey, laterSpine, laterSource),
+        source: laterSource,
+        anchorIframe: ownerIframe,
+        getLatestRevision: () => layerHandles.current.get(laterLayerKey)?.current?.getCurlSource?.()?.paintRevision ?? -1,
+      });
+    }
+    return { enforce: true, missing };
+  }, []);
+
+  const evaluateSeamReadiness = useCallback((direction: 1 | -1): (
+    | {
+        readonly kind: "ready";
+        readonly targetKey: string;
+        readonly targetIndex: number;
+        readonly edge: "start" | "end";
+        readonly cacheOnly: boolean;
+      }
+    | {
+        readonly kind: "preparing";
+        readonly targetKey: string;
+        readonly targetIndex: number;
+        readonly edge: "start" | "end";
+        readonly reason: "waiting-for-standby" | "waiting-for-spread-cache";
+        readonly missingTarget?: SpreadWarmTarget;
+      }
+    | {
+        readonly kind: "unavailable";
+        readonly reason: "book-edge" | "no-standby" | "no-host" | "unsupported";
+      }
+  ) => {
+    const current = planRef.current;
+    const mode = normalizeTurnAnimation(latestProps.current.settings.turnAnimation);
+    const hostElement = host.current;
+    const mainElement = current ? layerElements.current.get(current.mainKey) : undefined;
+    const base = resolveSeamAvailability({
+      plan: current,
+      direction,
+      supported: isOverlayPairWindowMode(mode),
+      hasHost: Boolean(hostElement && hostElement.clientWidth > 0 && mainElement),
+      isTargetReady: (targetKey, edge) =>
+        layerHandles.current.get(targetKey)?.current?.seamReady?.(edge) === true,
+    });
+    if (base.kind === "unavailable") return base;
+    if (base.kind === "preparing") {
+      return { ...base, reason: "waiting-for-standby" };
+    }
+    if (!current || bypassPrepareWaitRef.current || !isOverlayPairWindowMode(mode)) {
+      return { ...base, cacheOnly: false };
+    }
+    const cache = inspectSpreadCache(current, direction, base.targetKey, mode);
+    if (cache.enforce && cache.missing.length > 0) {
+      return {
+        kind: "preparing",
+        targetKey: base.targetKey,
+        targetIndex: base.targetIndex,
+        edge: base.edge,
+        reason: "waiting-for-spread-cache",
+        missingTarget: cache.missing[0],
+      };
+    }
+    return { ...base, cacheOnly: cache.enforce };
+  }, [host, inspectSpreadCache]);
+
+  const flushHostIntent = useCallback((epoch: TEpoch): void => {
+    clearStandbyWaitTimer();
     const pending = hostIntent.current.markReady(epoch);
     if (pending !== null) seamInput.turn(pending);
-  }, [currentEpoch, hostIntent, layerSeam, seamInput]);
+  }, [clearStandbyWaitTimer, hostIntent, seamInput]);
 
-  const externalSeam = useCallback((direction: 1 | -1): ExternalSeam | null => {
+  const armStandbyWaitTimer = useCallback((epoch: TEpoch): void => {
+    if (standbyWaitTimer.current !== null) return;
+    standbyWaitTimer.current = setTimeout(() => {
+      standbyWaitTimer.current = null;
+      if (
+        currentEpoch.current !== epoch ||
+        mainDisplayReadyEpoch.current !== epoch ||
+        layerSeam.current ||
+        latestProps.current.inputPaused ||
+        latestProps.current.tabSuspended
+      ) {
+        return;
+      }
+      const pending = hostIntent.current.pendingDirection;
+      if (pending === null) return;
+      traceHandoff?.({
+        event: "intent",
+        chapter: latestProps.current.spineIndex,
+        direction: pending,
+        reason: "standby-wait-timeout",
+      });
+      bypassPrepareWaitRef.current = true;
+      try {
+        flushHostIntent(epoch);
+      } finally {
+        bypassPrepareWaitRef.current = false;
+      }
+    }, STANDBY_READY_WAIT_MS);
+  }, [currentEpoch, flushHostIntent, hostIntent, layerSeam]);
+
+  const onSpreadReadyRef = useRef<() => void>(() => {});
+
+  const triggerUrgentWarm = useCallback((target: SpreadWarmTarget, mode: SpreadWarmMode): void => {
+    const p = latestProps.current;
+    if (p.hasPhotoBackground || p.server?.mediaCacheBudgetExceeded || p.inputPaused || p.tabSuspended) return;
+    spreadWarmer.warmUrgent(target, {
+      mode,
+      hasPhotoBackground: Boolean(p.hasPhotoBackground),
+      idleGate,
+      allowDuringGesture: true,
+      onWarmed: () => onSpreadReadyRef.current(),
+    });
+  }, [idleGate, spreadWarmer]);
+
+  const scheduleSpreadWarmup = useCallback((): void => {
+    const current = planRef.current;
+    const p = latestProps.current;
+    const mode = normalizeTurnAnimation(p.settings.turnAnimation);
+    if (
+      !current ||
+      layerSeam.current ||
+      !isOverlayPairWindowMode(mode) ||
+      p.inputPaused ||
+      p.tabSuspended ||
+      p.hasPhotoBackground ||
+      p.server?.mediaCacheBudgetExceeded ||
+      typeof createImageBitmap !== "function"
+    ) {
+      spreadWarmer.cancelSchedule();
+      return;
+    }
+
+    const dir = warmDirection.current;
+    const dirKey = dir === 1 ? current.nextKey : current.prevKey;
+    const oppKey = dir === 1 ? current.prevKey : current.nextKey;
+    const byKey = new Map(current.layers.map((layer) => [layer.key, layer]));
+    const orderedLayers: PresentationLayer[] = [];
+    const seen = new Set<string>();
+    const pushKey = (key: string | null): void => {
+      if (!key || seen.has(key)) return;
+      const layer = byKey.get(key);
+      if (!layer) return;
+      seen.add(key);
+      orderedLayers.push(layer);
+    };
+    pushKey(current.mainKey);
+    pushKey(dirKey);
+    pushKey(oppKey);
+    const mainSpine = p.spineIndex;
+    const remaining = current.layers
+      .filter((layer) => !seen.has(layer.key))
+      .sort((a, b) => {
+        const distDiff = Math.abs(a.spineIndex - mainSpine) - Math.abs(b.spineIndex - mainSpine);
+        if (distDiff !== 0) return distDiff;
+        const aInDir = Math.sign(a.spineIndex - mainSpine) === dir ? 0 : 1;
+        const bInDir = Math.sign(b.spineIndex - mainSpine) === dir ? 0 : 1;
+        return aInDir - bInDir;
+      });
+    for (const layer of remaining) orderedLayers.push(layer);
+
+    const targets: SpreadWarmTarget[] = [];
+    for (const layer of orderedLayers) {
+      const handle = layerHandles.current.get(layer.key)?.current;
+      if (!handle) continue;
+      if (layer.role === "standby") {
+        const edge = layer.kind === "paged" ? layer.edge : "start";
+        if (handle.seamReady?.(edge) !== true) continue;
+      }
+      const source = handle.getCurlSource?.();
+      if (!source) continue;
+      const anchorIframe = mode === "flip" ? resolveFlipAnchorIframe(source, null, 1) : frameOfSource(source);
+      if (!anchorIframe) continue;
+      targets.push({
+        key: spreadTargetKey(layer.key, layer.spineIndex, source),
+        source,
+        anchorIframe,
+        getLatestRevision: () => layerHandles.current.get(layer.key)?.current?.getCurlSource?.()?.paintRevision ?? -1,
+      });
+    }
+
+    if (targets.length === 0) {
+      spreadWarmer.cancelSchedule();
+      return;
+    }
+    spreadWarmer.schedule(targets, {
+      mode,
+      hasPhotoBackground: Boolean(p.hasPhotoBackground),
+      idleGate,
+      taskKey: PRESENTATION_SPREAD_WARM_TASK_KEY,
+      onWarmed: () => onSpreadReadyRef.current(),
+    });
+  }, [idleGate, layerSeam, spreadWarmer, warmDirection]);
+
+  /** Single owner reconciling any pending host turn intent with standby/cache readiness. */
+  const reconcilePendingIntent = useCallback((options?: { readonly traceWait?: boolean }): void => {
+    const epoch = currentEpoch.current;
+    if (
+      !epoch ||
+      mainDisplayReadyEpoch.current !== epoch ||
+      layerSeam.current ||
+      latestProps.current.inputPaused ||
+      latestProps.current.tabSuspended
+    ) {
+      clearStandbyWaitTimer();
+      return;
+    }
+    const pending = hostIntent.current.pendingDirection;
+    if (pending === null) {
+      clearStandbyWaitTimer();
+      hostIntent.current.markReady(epoch);
+      return;
+    }
+    const readiness = evaluateSeamReadiness(pending);
+    if (readiness.kind === "preparing") {
+      const mode = normalizeTurnAnimation(latestProps.current.settings.turnAnimation);
+      if (readiness.missingTarget && isOverlayPairWindowMode(mode)) {
+        triggerUrgentWarm(readiness.missingTarget, mode);
+      }
+      if (options?.traceWait) {
+        traceHandoff?.({
+          event: "intent",
+          chapter: latestProps.current.spineIndex,
+          target: readiness.targetIndex,
+          direction: pending,
+          reason: readiness.reason,
+        });
+      }
+      armStandbyWaitTimer(epoch);
+      return;
+    }
+    flushHostIntent(epoch);
+  }, [
+    armStandbyWaitTimer,
+    clearStandbyWaitTimer,
+    currentEpoch,
+    evaluateSeamReadiness,
+    flushHostIntent,
+    hostIntent,
+    layerSeam,
+    triggerUrgentWarm,
+  ]);
+
+  onSpreadReadyRef.current = reconcilePendingIntent;
+
+  const promoteInput = useCallback((): void => {
+    const epoch = currentEpoch.current;
+    if (!epoch) return;
+    // Record display readiness independently of pause/suspend so resuming never disables deferred replay.
+    mainDisplayReadyEpoch.current = epoch;
+    if (layerSeam.current || latestProps.current.inputPaused || latestProps.current.tabSuspended) return;
+    seamInput.promoted();
+    scheduleSpreadWarmup();
+    reconcilePendingIntent({ traceWait: true });
+  }, [currentEpoch, layerSeam, reconcilePendingIntent, scheduleSpreadWarmup, seamInput]);
+
+  const onStandbyReady = useCallback((_layerKey: string): void => {
+    scheduleSpreadWarmup();
+    reconcilePendingIntent();
+  }, [reconcilePendingIntent, scheduleSpreadWarmup]);
+
+  const externalSeam = useCallback((
+    direction: 1 | -1,
+    options?: { readonly deferIfPreparing?: boolean },
+  ): ExternalSeam | "deferred" | null => {
     const live = layerSeam.current;
     if (live && !live.seam.done) return { ...live.external, fresh: false };
     const current = planRef.current;
     const epoch = currentEpoch.current;
     if (!current || !epoch) return null;
-    const targetKey = direction === 1 ? current.nextKey : current.prevKey;
-    const targetIndex = direction === 1 ? current.nextIndex : current.prevIndex;
-    if (targetIndex < 0) {
+    const mode = normalizeTurnAnimation(latestProps.current.settings.turnAnimation);
+    const motion = isOverlayMotion(mode) ? mode : "slide";
+    const overlayWindow = isOverlayPairWindowMode(mode);
+    const bypassWait = bypassPrepareWaitRef.current;
+    const deferPendingTurn = (targetIndex: number, reason: string): "deferred" => {
       presentationInput.direction(direction);
-      return null;
-    }
-    const target = targetKey && targetKey !== current.mainKey ? layerHandles.current.get(targetKey)?.current : null;
-    if (!targetKey || !target?.seamReady?.(direction === 1 ? "start" : "end")) {
-      presentationInput.direction(direction);
+      hostIntent.current.bind(epoch);
+      hostIntent.current.defer(direction, epoch);
+      if (hostIntent.current.pendingDirection !== null) armStandbyWaitTimer(epoch);
+      else clearStandbyWaitTimer();
       traceHandoff?.({
-        event: "seam-fallback",
+        event: "intent",
         chapter: latestProps.current.spineIndex,
         target: targetIndex,
         direction,
-        reason: targetKey ? "target-not-ready" : "no-standby",
+        reason,
       });
+      return "deferred";
+    };
+
+    const readiness = overlayWindow
+      ? evaluateSeamReadiness(direction)
+      : (() => {
+          const base = resolveSeamAvailability({
+            plan: current,
+            direction,
+            isTargetReady: (key, edge) => layerHandles.current.get(key)?.current?.seamReady?.(edge) === true,
+          });
+          return base.kind === "ready"
+            ? { ...base, cacheOnly: false }
+            : base.kind === "preparing"
+              ? { ...base, reason: "waiting-for-standby" as const, missingTarget: undefined }
+              : base;
+        })();
+
+    if (readiness.kind !== "ready") {
+      if (readiness.kind === "preparing" && overlayWindow && !bypassWait) {
+        if (readiness.missingTarget && isOverlayPairWindowMode(mode)) {
+          triggerUrgentWarm(readiness.missingTarget, mode);
+        }
+        if (options?.deferIfPreparing) return deferPendingTurn(readiness.targetIndex, readiness.reason);
+        return null;
+      }
+      presentationInput.direction(direction);
+      if (readiness.kind === "preparing" || readiness.reason === "no-standby") {
+        traceHandoff?.({
+          event: "seam-fallback",
+          chapter: latestProps.current.spineIndex,
+          target: direction === 1 ? current.nextIndex : current.prevIndex,
+          direction,
+          reason: readiness.kind === "preparing" ? "target-not-ready" : "no-standby",
+        });
+      }
+      return null;
+    }
+
+    const { targetKey, targetIndex, cacheOnly } = readiness;
+    const target = layerHandles.current.get(targetKey)?.current;
+    if (!target) {
+      presentationInput.direction(direction);
       return null;
     }
     const mainElement = layerElements.current.get(current.mainKey);
@@ -339,9 +759,9 @@ export function usePresentationLayerSeam<TEpoch extends {
       presentationInput.direction(direction);
       return null;
     }
+
     const origin = latestProps.current.spineIndex;
     const source = trackSource.current;
-    const motion = normalizeTurnAnimation(latestProps.current.settings.turnAnimation) === "cover" ? "cover" : "slide";
     const { screens, at, elements: trackElements } = presentationSeamTrack({
       motion,
       direction,
@@ -356,6 +776,48 @@ export function usePresentationLayerSeam<TEpoch extends {
       inner: (key, dir) => layerHandles.current.get(key)?.current?.trackChain?.(dir) ?? null,
       layerElement: (key) => layerElements.current.get(key),
     });
+    const mainHandle = layerHandles.current.get(current.mainKey)?.current;
+    let curlSheet: ChapterSeamCurlSheet | null = null;
+    let flipSurface: ChapterSeamFlipSurface | null = null;
+    if (motion === "curl") {
+      const takeOpts = cacheOnly ? { cacheOnly: true } : undefined;
+      // Pass the exact CurlPageSource inspected by `evaluateSeamReadiness` in both directions
+      // so forward paged curl never mismatches fractional scrollLeft vs snapLeft.
+      const earlierSource = (direction === 1 ? mainHandle : target)?.getCurlSource?.() ?? null;
+      curlSheet = earlierSource
+        ? (mainHandle?.takeCurlSheet?.(earlierSource, takeOpts) ?? null)
+        : (direction === 1 ? (mainHandle?.takeCurlSheet?.(undefined, takeOpts) ?? null) : null);
+      if (cacheOnly && !curlSheet) {
+        if (options?.deferIfPreparing) return deferPendingTurn(targetIndex, "waiting-for-spread-cache");
+        return null;
+      }
+    } else if (motion === "flip") {
+      const earlierSource = (direction === 1 ? mainHandle : target)?.getCurlSource?.() ?? null;
+      const laterSource = (direction === 1 ? target : mainHandle)?.getCurlSource?.() ?? null;
+      const isSpread =
+        spreadsShownRef.current ||
+        Boolean(source.pair) ||
+        Boolean(earlierSource?.companion) ||
+        Boolean(laterSource?.companion);
+      const anchorIframe = resolveFlipAnchorIframe(earlierSource, laterSource, direction);
+      if (earlierSource && anchorIframe && (!isSpread || laterSource)) {
+        flipSurface = createChapterSeamFullBleedFlip({
+          iframe: anchorIframe,
+          mountAnchor: trackElements[at],
+          earlier: earlierSource,
+          later: isSpread ? laterSource : undefined,
+          progression: progressionRef.current,
+          spread: isSpread,
+          direction,
+          hasPhotoBackground: Boolean(latestProps.current.hasPhotoBackground),
+          cacheOnly,
+        });
+        if (cacheOnly && isSpread && !flipSurface) {
+          if (options?.deferIfPreparing) return deferPendingTurn(targetIndex, "waiting-for-spread-cache");
+          return null;
+        }
+      }
+    }
     idleGate.beginHold("layer-seam");
     let seam: ChapterSeam | null = null;
     try {
@@ -369,6 +831,9 @@ export function usePresentationLayerSeam<TEpoch extends {
         progression: progressionRef.current,
         touch: prefersCoarsePointer(),
         handoff: true,
+        curlSheet,
+        flipSurface,
+        laterSource: curlSheet?.setLaterSource ? (direction === 1 ? target : mainHandle)?.getCurlSource?.() : null,
         onSettled: (landed) => {
           const entry = layerSeam.current;
           if (!entry || entry.seam !== seam || currentEpoch.current !== epoch) return;
@@ -429,6 +894,8 @@ export function usePresentationLayerSeam<TEpoch extends {
         },
       });
     } catch {
+      curlSheet?.release();
+      flipSurface?.remove();
       idleGate.endHold("layer-seam", { cooldown: false });
       presentationInput.direction(direction);
       traceHandoff?.({ event: "seam-fallback", chapter: origin, target: targetIndex, direction, reason: "construction" });
@@ -456,6 +923,9 @@ export function usePresentationLayerSeam<TEpoch extends {
         if (entry?.seam === seam && !entry.landed) clearLayerSeam();
       },
     };
+    clearStandbyWaitTimer();
+    spreadWarmer.cancel();
+    hostIntent.current.clear();
     layerSeam.current = {
       epoch,
       plan: current,
@@ -475,10 +945,14 @@ export function usePresentationLayerSeam<TEpoch extends {
     traceHandoff?.({ event: "seam-start", chapter: origin, target: targetIndex, direction });
     return external;
   }, [
+    armStandbyWaitTimer,
     clearLayerSeam,
+    clearStandbyWaitTimer,
     committed,
     currentEpoch,
+    evaluateSeamReadiness,
     host,
+    hostIntent,
     idleGate,
     layerSeam,
     movingDirection,
@@ -486,11 +960,65 @@ export function usePresentationLayerSeam<TEpoch extends {
     presentationInput,
     promoteInput,
     seamInput,
+    spreadWarmer,
+    triggerUrgentWarm,
     warmDirection,
   ]);
 
   const mainKey = plan?.mainKey ?? null;
-  useLayoutEffect(() => clearLayerSeam, [clearLayerSeam, mainKey, navigationEpoch, props.inputPaused, props.tabSuspended]);
+  useLayoutEffect(() => {
+    return () => {
+      mainDisplayReadyEpoch.current = null;
+    };
+  }, [mainKey, navigationEpoch]);
+
+  useLayoutEffect(() => {
+    return () => {
+      clearStandbyWaitTimer();
+      clearLayerSeam();
+    };
+  }, [clearLayerSeam, clearStandbyWaitTimer, mainKey, navigationEpoch, props.inputPaused, props.tabSuspended]);
+
+  useEffect(() => {
+    reconcilePendingIntent();
+  }, [plan, props.inputPaused, props.tabSuspended, props.settings.turnAnimation, reconcilePendingIntent]);
+
+  // Only cancel in-flight urgent warming when the navigation epoch, mode, or eligibility actually changes.
+  useEffect(() => {
+    return () => spreadWarmer.cancel();
+  }, [
+    mainKey,
+    navigationEpoch,
+    props.hasPhotoBackground,
+    props.inputPaused,
+    props.server?.mediaCacheBudgetExceeded,
+    props.settings.turnAnimation,
+    props.tabSuspended,
+    spreadWarmer,
+  ]);
+
+  // Routine plan rerenders replace only the background idle schedule without aborting urgent warming.
+  useEffect(() => {
+    scheduleSpreadWarmup();
+    return () => spreadWarmer.cancelSchedule();
+  }, [
+    plan,
+    props.hasPhotoBackground,
+    props.inputPaused,
+    props.server?.mediaCacheBudgetExceeded,
+    props.settings.turnAnimation,
+    props.tabSuspended,
+    scheduleSpreadWarmup,
+    spreadWarmer,
+    spreadsShown,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      clearStandbyWaitTimer();
+      spreadWarmer.dispose();
+    };
+  }, [clearStandbyWaitTimer, spreadWarmer]);
 
   const turnLayerSeamWheel = useCallback((direction: 1 | -1, surface: "motion" | "host") => {
     const { settings, spineIndex } = latestProps.current;
@@ -509,6 +1037,9 @@ export function usePresentationLayerSeam<TEpoch extends {
       },
       onGestureEnd: () => {
         idleGate.endHold("layer-gesture");
+      },
+      onPointerHint: (anchor, current) => {
+        layerSeam.current?.seam.setPointerHint?.(anchor, current);
       },
       shouldIgnore: () => !motionGesture.current || latestProps.current.inputPaused === true,
       onPreview: (dx, velocityPxPerMs) => {
@@ -602,6 +1133,7 @@ export function usePresentationLayerSeam<TEpoch extends {
     handleRefFor,
     adoptedFor,
     promoteInput,
+    onStandbyReady,
     externalSeam,
     handlePresentationHostWheel,
   };

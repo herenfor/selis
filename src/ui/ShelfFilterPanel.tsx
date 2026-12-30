@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
 import type { ShelfViewMode } from "./ShelfView";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
@@ -162,7 +162,10 @@ function FacetValues(props: {
   const options = useMemo(() => localizeFacetOptions(props.dimension.facet, props.facets[props.dimension.facet].options, t),
     [props.dimension.facet, props.facets, t]);
   const selected = props.filters[props.dimension.key] as ReadonlySet<string>;
-  const { picked, others } = orderFacetValues(options, selected, query);
+  const { picked, others } = useMemo(
+    () => orderFacetValues(options, selected, query),
+    [options, selected, query],
+  );
   const toggle = (value: string) => {
     const next = new Set(selected);
     if (next.has(value)) next.delete(value);
@@ -229,12 +232,36 @@ export interface ShelfFilterPanelProps {
   onDensityChange?(density: "comfortable" | "standard" | "compact"): void;
   /** True while hosted inside PanelPaintWarmup: skip dismiss-layer registration. */
   warm?: boolean;
+  /** Retain the real first-level filter DOM warm & inert while closed for zero-hitch first open. */
+  prepared?: boolean;
 }
 
 export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
   useDismissLayer(props.open && !props.warm, props.onClose);
   const { t, tn } = useUiText();
   const { present, closing } = useExitPresence(props.open);
+  const retainPrepared = Boolean(props.prepared && !props.warm);
+  const [preparedWarmed, setPreparedWarmed] = useState(false);
+  useEffect(() => {
+    if (!retainPrepared || preparedWarmed) return;
+    if (present) {
+      setPreparedWarmed(true);
+      return;
+    }
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      setPreparedWarmed(true);
+      return;
+    }
+    let second = 0;
+    const first = window.requestAnimationFrame(() => {
+      second = window.requestAnimationFrame(() => setPreparedWarmed(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+    };
+  }, [retainPrepared, preparedWarmed, present]);
+  const preparedHidden = !present && retainPrepared;
   const available = DIMENSIONS.filter((dimension) => props.facets[dimension.facet].options.length > 0);
   const [active, setActive] = useState<ShelfFilterDimension>("authors");
   const current = available.find((dimension) => dimension.key === active) ?? available[0];
@@ -253,7 +280,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
     return () => window.removeEventListener("resize", place);
   }, [props.open, props.anchor, sheet]);
 
-  if (!present) return null;
+  if (!present && !preparedHidden) return null;
   let controls: ReactNode = null;
   if (sheet) {
     controls = <div className="shelf-filter-controls">
@@ -277,9 +304,14 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
         ]} />}
     </div>;
   }
-  return <div className={`shelf-filter-layer is-${props.presentation}${closing ? " is-closing" : ""}`}>
-    <div className="shelf-filter-backdrop" aria-hidden="true" onClick={props.onClose} />
-    <ShelfFilterSection sheet={sheet} closing={closing} style={sheet ? undefined : position} onClose={props.onClose}
+  const preparedClass = preparedHidden ? (preparedWarmed ? " is-prepared" : " is-prepared is-warming") : "";
+  return <div
+    className={`shelf-filter-layer is-${props.presentation}${closing ? " is-closing" : ""}${preparedClass}`}
+    aria-hidden={preparedHidden || undefined}
+    {...(preparedHidden ? { inert: "" } : {})}
+  >
+    <div className="shelf-filter-backdrop" aria-hidden="true" onClick={preparedHidden ? undefined : props.onClose} />
+    <ShelfFilterSection sheet={sheet} closing={closing} preparedHidden={preparedHidden} style={sheet ? undefined : position} onClose={props.onClose}
       label={sheet ? t("shelfSettings.filter.title.sheet") : t("shelfSettings.filter.title")}
       head={<>
         <span className="shelf-filter-title">{sheet ? t("shelfSettings.filter.title.sheet") : t("shelfSettings.filter.title")}</span>
@@ -315,6 +347,7 @@ export function ShelfFilterPanel(props: ShelfFilterPanelProps) {
 interface ShelfFilterSectionProps {
   sheet: boolean;
   closing: boolean;
+  preparedHidden?: boolean;
   style?: CSSProperties;
   label: string;
   onClose(): void;
@@ -324,15 +357,22 @@ interface ShelfFilterSectionProps {
 }
 
 /**
- * The panel itself. It mounts only while shown, so the phone sheet's drag
- * listeners attach to it: like Aa, a downward drag anywhere (the body once
- * scrolled to its top, the grip or the header) puts it away.
+ * The panel itself. When `prepared` is active on Shelf, it stays warm & inert
+ * while closed and activates sheet-drag listeners only once visibly open.
  */
 function ShelfFilterSection(props: ShelfFilterSectionProps) {
   const panelRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const { dragging, grip } = useSheetDrag({ sheetRef: panelRef, contentRef: bodyRef, disabled: !props.sheet || props.closing, onDismiss: props.onClose });
-  return <section ref={panelRef} className={`shelf-filter-panel${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={props.sheet} style={props.style}
+  const { dragging, grip } = useSheetDrag({
+    sheetRef: panelRef,
+    contentRef: bodyRef,
+    disabled: !props.sheet || props.closing || Boolean(props.preparedHidden),
+    onDismiss: props.onClose,
+  });
+  return <section ref={panelRef} className={`shelf-filter-panel${dragging ? " is-dragging" : ""}`}
+    role={props.preparedHidden ? undefined : "dialog"}
+    aria-modal={props.preparedHidden ? undefined : props.sheet}
+    style={props.style}
     aria-label={props.label}>
     {props.sheet && <div className="shelf-filter-grip" aria-hidden="true" {...grip}><span className="shelf-filter-grip-handle" /></div>}
     <header className="shelf-filter-head" {...(props.sheet ? grip : {})}>{props.head}</header>

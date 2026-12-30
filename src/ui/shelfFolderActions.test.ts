@@ -9,6 +9,7 @@ import {
   type ShelfScope,
 } from "./libraryOrganization";
 import { isShelfCardActionTarget } from "./shelfCardEventScope";
+import { shelfFolderActions } from "./shelfActions";
 import { ShelfView, type ShelfViewProps } from "./ShelfView";
 import { createReactDomHarness } from "../test/reactDomHarness";
 
@@ -456,6 +457,122 @@ describe("ER-0204: 批量选择空文件夹与批量解散", () => {
       expect(commands).toEqual([
         { type: "moveBooks", contentHashes: [HASH_FILED, HASH_LOOSE], folderId: null },
       ]);
+    } finally {
+      await dom.dispose();
+    }
+  });
+});
+
+describe("2B: 文件夹菜单直接新建子文件夹", () => {
+  it("shelfFolderActions 按权限与忙碌状态暴露 createSubfolder 动作", () => {
+    const withCreate = shelfFolderActions({
+      canOpen: true,
+      canCreateSubfolder: true,
+      createSubfolderDisabled: false,
+      canExport: false,
+      exportDisabled: true,
+      canMove: true,
+    });
+    expect(withCreate.find((a) => a.id === "createSubfolder")).toEqual({
+      id: "createSubfolder",
+      group: "organize",
+      label: "shelfFolder.newSubfolder",
+      disabled: false,
+    });
+
+    const disabledCreate = shelfFolderActions({
+      canOpen: true,
+      canCreateSubfolder: true,
+      createSubfolderDisabled: true,
+      canExport: false,
+      exportDisabled: true,
+    });
+    expect(disabledCreate.find((a) => a.id === "createSubfolder")?.disabled).toBe(true);
+
+    const withoutCreate = shelfFolderActions({
+      canOpen: true,
+      canCreateSubfolder: false,
+      canExport: false,
+      exportDisabled: true,
+    });
+    expect(withoutCreate.some((a) => a.id === "createSubfolder")).toBe(false);
+  });
+
+  it("深度 < 5 的文件夹菜单可点击「新建子文件夹」并在其下创建子文件夹，深度为 5 时隐藏该项", async () => {
+    const L1 = "11111111-1111-4111-8111-111111111111";
+    const L2 = "22222222-2222-4222-8222-222222222222";
+    const L3 = "33333333-3333-4333-8333-333333333333";
+    const L4 = "44444444-4444-4444-8444-444444444444";
+    const L5 = "55555555-5555-4555-8555-555555555555";
+    const stamp = (counter: number) => ({ counter, deviceId: DEVICE });
+    const deepOrg: LibraryOrganization = {
+      ...emptyOrganization(),
+      folders: {
+        [L1]: { name: { value: "一层", stamp: stamp(1) }, parentId: { value: null, stamp: stamp(2) } },
+        [L2]: { name: { value: "二层", stamp: stamp(3) }, parentId: { value: L1, stamp: stamp(4) } },
+        [L3]: { name: { value: "三层", stamp: stamp(5) }, parentId: { value: L2, stamp: stamp(6) } },
+        [L4]: { name: { value: "四层", stamp: stamp(7) }, parentId: { value: L3, stamp: stamp(8) } },
+        [L5]: { name: { value: "五层", stamp: stamp(9) }, parentId: { value: L4, stamp: stamp(10) } },
+      },
+    };
+
+    const dom = createReactDomHarness();
+    const commands: OrganizationCommand[] = [];
+    const baseProps: ShelfViewProps = {
+      entries: [],
+      organization: deepOrg,
+      busy: false,
+      theme: "light",
+      onThemeChange: () => {},
+      onOpen: () => {},
+      onImport: () => {},
+      onImportArchive: () => {},
+      onExportArchive: () => {},
+      onDelete: () => {},
+      onDeleteMany: () => {},
+      onApplyOrganization: async (command) => { commands.push(command); },
+    };
+
+    try {
+      // Depth 1 folder menu includes "新建子文件夹" and creates under L1.
+      await dom.render(createElement(ShelfView, baseProps));
+      const l1More = dom.container.querySelector(`[data-folder-id="${L1}"] .shelf-card-more-btn`)!;
+      await dom.click(l1More);
+      const menu = dom.container.ownerDocument.querySelector(".shelf-action-popover, .shelf-action-sheet")!;
+      const createItem = findByTextWithin(menu, "新建子文件夹");
+      await dom.click(createItem);
+
+      const form = dom.container.querySelector<HTMLFormElement>(".shelf-confirm form")!;
+      expect(form).not.toBeNull();
+      const input = form.querySelector<HTMLInputElement>("input")!;
+      await dom.run(() => {
+        const key = Object.keys(input).find((name) => name.startsWith("__reactProps$"))!;
+        (input as unknown as Record<string, { onChange(event: unknown): void }>)[key].onChange({ target: { value: "新建二级" } });
+      });
+      await dom.run(() => {
+        form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+      });
+
+      expect(commands).toEqual([
+        expect.objectContaining({ type: "createFolder", name: "新建二级", parentId: L1 }),
+      ]);
+
+      // Busy disables "新建子文件夹" and prevents opening the create dialog.
+      await dom.render(createElement(ShelfView, { ...baseProps, busy: true }));
+      await dom.click(dom.container.querySelector(`[data-folder-id="${L1}"] .shelf-card-more-btn`)!);
+      const busyMenu = dom.container.ownerDocument.querySelector(".shelf-action-popover, .shelf-action-sheet")!;
+      const busyCreateItem = findByTextWithin(busyMenu, "新建子文件夹") as HTMLButtonElement;
+      expect(busyCreateItem.hasAttribute("disabled")).toBe(true);
+      await dom.click(busyCreateItem);
+      expect(dom.container.querySelector(".shelf-confirm form")).toBeNull();
+
+      // Depth 5 folder (viewed inside L4) hides "新建子文件夹".
+      await dom.render(createElement(ShelfView, { ...baseProps, scope: { type: "folder", folderId: L4 } }));
+      const l5More = dom.container.querySelector(`[data-folder-id="${L5}"] .shelf-card-more-btn`)!;
+      await dom.click(l5More);
+      const l5Menu = dom.container.ownerDocument.querySelector(".shelf-action-popover, .shelf-action-sheet")!;
+      expect(l5Menu.textContent).not.toContain("新建子文件夹");
+      expect(l5Menu.textContent).toContain("重命名");
     } finally {
       await dom.dispose();
     }

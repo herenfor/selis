@@ -860,7 +860,7 @@ describe("ReaderView preload settings lifecycle", () => {
     }
     active.currentPage = active.pageCount - 1;
     await act(async () => { handle.current!.nextPage(); });
-    expect(animations.length).toBeGreaterThanOrEqual(2);
+    expect(animations).toHaveLength(1);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
     expect(active.callbacks.iframe.getAttribute("data-cover-shadow")).toBe("next");
@@ -868,7 +868,7 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(next.callbacks.iframe.style.pointerEvents).toBe("none");
     await act(async () => { animations.forEach(done => done()); });
     expect(props.onRequestChapter).toHaveBeenCalledWith(1);
-    props = { ...props, spineIndex: 1 };
+    props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1) };
     await renderReader();
     expect(next.load).toHaveBeenCalledTimes(1); // Adopt the prepared document.
     expect(next.callbacks.iframe.style.pointerEvents).not.toBe("none");
@@ -877,6 +877,110 @@ describe("ReaderView preload settings lifecycle", () => {
     expect(next.callbacks.iframe.style.zIndex).toBeFalsy();
     expect(active.callbacks.iframe.style.visibility).toBe("hidden");
   });
+
+  it.each(["cover", "flip", "curl"] as const)(
+    "Astra #5: cold %s chapter turns work with preloadNextChapter: false across forward, backward, and React re-renders",
+    async (turnAnimation) => {
+      const runs: Array<{ target: HTMLElement; frames: Keyframe[]; finish: () => void }> = [];
+      Object.defineProperties(dom.window.HTMLIFrameElement.prototype, {
+        clientWidth: { configurable: true, value: 800 },
+        animate: {
+          configurable: true,
+          value(this: HTMLElement, frames: Keyframe[]) {
+            let finish!: () => void;
+            const finished = new Promise<void>((resolve) => { finish = resolve; });
+            runs.push({ target: this, frames, finish });
+            return { finished, cancel: vi.fn() };
+          },
+        },
+      });
+      const handle = createRef<ReaderHandle>();
+      props = {
+        ...props,
+        spineIndex: 0,
+        navigation: createInitialNavigationCommand(0),
+        settings: { ...props.settings, turnAnimation, preloadNextChapter: false, seamlessChapterTurn: false },
+      };
+      const renderReader = () => dom.render(createElement(ReaderView, { ...props, ref: handle }));
+      await renderReader();
+      const ch0 = instances[0];
+      await finish(ch0);
+
+      // 1. Forward cold turn 0 -> 1 with preloadNextChapter: false.
+      ch0.currentPage = ch0.pageCount - 1;
+      await act(async () => { handle.current!.nextPage(); });
+      expect(props.onRequestChapter).toHaveBeenLastCalledWith(1);
+      props = { ...props, spineIndex: 1, navigation: navBoundary(1, 1) };
+      await renderReader();
+
+      const ch1 = instances.find((p) => p !== ch0 && p.path === "1.xhtml")!;
+      expect(ch1).toBeDefined();
+      expect(ch1.callbacks.iframe).not.toBe(ch0.callbacks.iframe);
+      // Outgoing chapter stays visibly rendered while incoming loads.
+      expect(ch0.callbacks.iframe.getAttribute("data-frame-active")).toBe("true");
+      expect(ch0.callbacks.iframe.style.visibility).not.toBe("hidden");
+
+      await act(async () => { ch1.finish(); });
+      const reader = dom.container.querySelector<HTMLElement>(".reader")!;
+      expect(reader.dataset.chapterSeam).toBe("next");
+      expect(ch0.callbacks.iframe.style.visibility).toBe("visible");
+      expect(ch0.callbacks.iframe.style.zIndex).toBe("2");
+      expect(ch1.callbacks.iframe.style.zIndex).toBe("1");
+      expect(runs).toHaveLength(1);
+
+      // Unrelated React re-render during seam must keep outgoing visible and zIndex intact.
+      props = { ...props, bookmarks: [{ id: "b1", spineIndex: 1, page: 0 }] };
+      await renderReader();
+      expect(ch0.callbacks.iframe.style.visibility).toBe("visible");
+      expect(ch0.callbacks.iframe.style.zIndex).toBe("2");
+      expect(ch1.callbacks.iframe.style.zIndex).toBe("1");
+
+      // Finish forward seam -> outgoing hides & temporary paginator disposes.
+      await act(async () => {
+        runs[0].finish();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(reader.dataset.chapterSeam).toBeUndefined();
+      expect(ch0.callbacks.iframe.style.visibility).toBe("hidden");
+      expect(ch0.disposed).toBe(true);
+
+      // 2. Backward cold turn 1 -> 0 reuses the standby iframe and keeps incoming/outgoing zIndex intact on re-render.
+      ch1.currentPage = 0;
+      await act(async () => { handle.current!.prevPage(); });
+      expect(props.onRequestChapter).toHaveBeenLastCalledWith(0, { atEnd: true });
+      props = { ...props, spineIndex: 0, navigation: navBoundary(2, 0, true) };
+      await renderReader();
+
+      const ch0Back = instances.find((p) => !p.disposed && p !== ch1 && p.path === "0.xhtml")!;
+      expect(ch0Back).toBeDefined();
+      expect(ch0Back.callbacks.iframe).not.toBe(ch1.callbacks.iframe);
+      await act(async () => { ch0Back.finish(); });
+      expect(reader.dataset.chapterSeam).toBe("prev");
+      expect(ch1.callbacks.iframe.style.visibility).toBe("visible");
+      expect(runs).toHaveLength(2);
+      const expectedOutgoingZ = turnAnimation === "cover" ? "2" : "1";
+      const expectedIncomingZ = turnAnimation === "cover" ? "1" : "2";
+      expect(ch1.callbacks.iframe.style.zIndex).toBe(expectedOutgoingZ);
+      expect(ch0Back.callbacks.iframe.style.zIndex).toBe(expectedIncomingZ);
+
+      // Re-render during backward seam preserves both frames' z-index (crucial for flip/curl where incoming is z-index 2).
+      props = { ...props, bookmarks: [] };
+      await renderReader();
+      expect(ch1.callbacks.iframe.style.visibility).toBe("visible");
+      expect(ch1.callbacks.iframe.style.zIndex).toBe(expectedOutgoingZ);
+      expect(ch0Back.callbacks.iframe.style.zIndex).toBe(expectedIncomingZ);
+
+      await act(async () => {
+        runs[1].finish();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(reader.dataset.chapterSeam).toBeUndefined();
+      expect(ch1.callbacks.iframe.style.visibility).toBe("hidden");
+      expect(ch1.disposed).toBe(true);
+    },
+  );
 
   it("double-page cover classifies the next chapter so the first boundary turn uses the cover seam", async () => {
     props = { ...props, settings: { ...props.settings, columnsPerView: 2, turnAnimation: "cover", seamlessChapterTurn: true } };
@@ -932,8 +1036,9 @@ describe("ReaderView preload settings lifecycle", () => {
     }
     active.currentPage = active.pageCount - 1;
     await act(async () => { handle.current!.nextPage(); });
-    // Cover seam: the current chapter lifts above the prepared neighbour.
-    expect(animations.length).toBeGreaterThanOrEqual(2);
+    // Cover seam: the current chapter lifts above the prepared neighbour;
+    // the stationary neighbour underneath needs no redundant WAAPI track.
+    expect(animations).toHaveLength(1);
     expect(active.callbacks.iframe.style.zIndex).toBe("2");
     expect(next.callbacks.iframe.style.zIndex).toBe("1");
   });
@@ -1887,12 +1992,13 @@ describe("ReaderView preload settings lifecycle", () => {
       surface.dispatchEvent(event);
     };
 
-    // Short drag bounce-back: onPreview(null) still runs after onGestureEnd and animates back without freezing.
+    // Opposite-direction catch + short drag bounce-back: onPreview(null) still runs after onGestureEnd and animates back without freezing.
     const animCountBeforeShort = animations.length;
     await act(async () => {
       dispatchTouch("touchstart", 300, 200);
-      dispatchTouch("touchmove", 280, 200);
-      dispatchTouch("touchend", 280, 200);
+      dispatchTouch("touchmove", 320, 200);
+      dispatchTouch("touchmove", 285, 200);
+      dispatchTouch("touchend", 285, 200);
     });
     expect(animations.length).toBeGreaterThan(animCountBeforeShort);
 

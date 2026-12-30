@@ -25,7 +25,8 @@ import { LogPanel, type LogItem } from "../../ui/LogPanel";
 import { BookmarkPagesPopover, WARM_BOOKMARK_PAGES_SCREEN } from "../../ui/BookmarkPagesPopover";
 import { ReaderOpening } from "../../ui/ReaderOpening";
 import { PanelPaintWarmup, type PanelWarmStage } from "../../ui/panelPaintWarmup";
-import { dialogCloseMs, popoverCloseMs, useExitPresence, useExitValue } from "../../ui/menuMotion";
+import { dialogCloseMs, menuCloseMs, pageCloseMs, popoverCloseMs, pushCloseMs, useExitPresence, useExitValue } from "../../ui/menuMotion";
+import { useRegisterReaderSnapshotBlocker } from "./ReaderStageShell";
 import { shelfSpaceStorage } from "../../ui/shelfSpaces";
 import type { ContentAxis } from "../../ui/readerProgressAxis";
 import type { ReaderHandle } from "../../ui/ReaderView";
@@ -132,6 +133,15 @@ export interface ReaderFooterAndPanelsHostProps {
   readonly readerLoadFeedback: ReaderLoadFeedback | null;
 }
 
+const openingCloseMs = (): number => 16 + pageCloseMs();
+const MOBILE_TOOLS_EXIT_MS = 140;
+const mobileToolsCloseMs = (): number => {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return MOBILE_TOOLS_EXIT_MS;
+  const raw = window.getComputedStyle(document.documentElement).getPropertyValue("--motion-fast").trim();
+  if (!/^\d+(?:\.\d+)?m?s$/.test(raw)) return MOBILE_TOOLS_EXIT_MS;
+  return parseFloat(raw) * (raw.endsWith("ms") ? 1 : 1000);
+};
+
 export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost({
   runtime,
   view,
@@ -216,6 +226,17 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
   const moreSheetPresence = useExitPresence(mobileChrome && view === "reader" && ready && mobileMoreOpen);
   const logPresence = useExitPresence(logOpen, dialogCloseMs);
   const bookmarkPagesPresence = useExitValue(activeBookmarkPagesScreen, popoverCloseMs);
+  const readingSettingsPresence = useExitPresence(
+    view === "reader" && readingSettingsOpen,
+    phoneChrome ? pushCloseMs : menuCloseMs,
+  );
+  const byokAiPresence = useExitPresence(view === "reader" && ready && byokAiOpen, menuCloseMs);
+  const ttsPresence = useExitPresence(view === "reader" && ready && ttsOpen, popoverCloseMs);
+  const openingPresence = useExitPresence(readerOpeningVisible, openingCloseMs);
+  const mobileToolsPresence = useExitPresence(
+    mobileChrome && view === "reader" && ready && readerToolsVisible,
+    mobileToolsCloseMs,
+  );
 
   const [dismissedBookEndIds, setDismissedBookEndIds] = useState<ReadonlySet<string>>(() => new Set());
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
@@ -255,6 +276,30 @@ export const ReaderFooterAndPanelsHost = memo(function ReaderFooterAndPanelsHost
     && !reviewShareDraft
     && !activeBookmarkPagesScreen,
   );
+
+  const returnControlShown = Boolean(
+    view === "reader"
+    && ready
+    && footerControls.returnControlVisible
+    && !(mobileChrome && readerToolsVisible)
+    && !(ttsOpen && !mobileChrome)
+    && (footerControls.historyBackPlace !== null || footerControls.historyForwardPlace !== null),
+  );
+  const footerSnapshotBlocked =
+    moreSheetPresence.present ||
+    logPresence.present ||
+    Boolean(bookmarkPagesPresence.value) ||
+    readingSettingsPresence.present ||
+    byokAiPresence.present ||
+    ttsPresence.present ||
+    openingPresence.present ||
+    returnControlShown ||
+    bookEndSlipVisible ||
+    (view === "reader" && reviewDialogOpen && Boolean(currentShelfEntry && onWriteBookReview)) ||
+    (view === "reader" && Boolean(reviewShareDraft && currentShelfEntry)) ||
+    (phase.phase === "error" && Boolean(phase.failure?.format)) ||
+    mobileToolsPresence.present;
+  useRegisterReaderSnapshotBlocker(footerSnapshotBlocked);
 
   const dismissBookEndSlip = useCallback(() => {
     if (!currentShelfEntry) return;

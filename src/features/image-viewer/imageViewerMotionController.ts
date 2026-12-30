@@ -13,7 +13,7 @@ import {
   createSpringSettlePlan,
   evaluateSpringProgress,
   highRefreshKeyframeCount,
-} from "../paged-reader/gesturePhysics";
+} from "../../render/gesturePhysics";
 
 type SpringSettlePlan = ReturnType<typeof createSpringSettlePlan>;
 import {

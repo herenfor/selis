@@ -11,6 +11,7 @@ import { createStandbyNavigationCommand } from "../features/reader-navigation/na
 import type { ReaderViewProps } from "./ReaderView";
 import type { SingleLeafSpread } from "./singleLeafSpreads";
 import type { FrontRunUnit } from "./frontRunPlan";
+import { planOverlayPairWindow } from "./readerView/presentationWarmupPlanner";
 
 export type LayerRole = "main" | "standby";
 /** "paged"/"paged-return"，或前方常驻段落的 `paged-run:<首章>`（落定后可成为当前普通视图）。 */
@@ -36,6 +37,8 @@ export interface PresentationPlan {
   exitIndex: number;
   /** Only this exit and the immediate directional neighbour get handoff priority. */
   exitKey: string | null;
+  /** Additional linear chapter indices to classify proactively for overlay pair windows. */
+  extraClassifyIndices?: number[];
 }
 
 export const PAGED_LAYER = "paged";
@@ -73,6 +76,21 @@ function uniquePagedLayerKey(preferred: PagedLayerKey, layers: readonly Presenta
 
 export function pairLayerKey(spread: SingleLeafSpread): string {
   return `pair:${spread.left}:${spread.right ?? "-"}`;
+}
+
+function findExitIndex(
+  book: Book,
+  start: number,
+  direction: 1 | -1,
+  peek: (index: number) => SingleLeafSpread | null | undefined,
+): number {
+  let at = start;
+  for (let step = 0; at >= 0 && step < PARK_SEARCH_LIMIT; step++) {
+    const spread = peek(at);
+    if (!spread) return at;
+    at = nextLinearIndex(book, direction === 1 ? spread.right ?? spread.left : spread.left, direction);
+  }
+  return -1;
 }
 
 /** 连续成段的并排组最多向后找这么多组来定普通视图的停靠章。 */
@@ -170,6 +188,8 @@ export function planPresentationLayers(
     key: PagedLayerKey; spineIndex: number; warmDirection?: -1 | 0 | 1;
     /** Cover does not keep additional image screens or ordinary runs resident. */
     immediateOnly?: boolean;
+    /** Flip/curl keep a bounded bidirectional pair window resident without enabling frontRun. */
+    overlayPairWindow?: boolean;
     previous?: readonly PresentationLayer[];
     /**
      * A16-3：开书预备计划（frontRunPlan）的正向各屏，第一项是当前屏；waitingFor 是计划还在等
@@ -187,18 +207,9 @@ export function planPresentationLayers(
   const prevPair = prevIndex >= 0 ? peek(prevIndex) ?? null : null;
   const warm = resident?.warmDirection ?? 0;
   const adjacent = warm === 1 ? nextPair : warm === -1 ? prevPair : null;
-  let exitIndex = -1;
-  if (warm && (current || adjacent)) {
-    let at = warm === 1 ? nextIndex : prevIndex;
-    for (let step = 0; at >= 0 && step < PARK_SEARCH_LIMIT; step++) {
-      const spread = peek(at);
-      if (!spread) {
-        exitIndex = at;
-        break;
-      }
-      at = nextLinearIndex(book, warm === 1 ? spread.right ?? spread.left : spread.left, warm);
-    }
-  }
+  const exitIndex = warm && (current || adjacent)
+    ? findExitIndex(book, warm === 1 ? nextIndex : prevIndex, warm, peek)
+    : -1;
 
   // 显示并排组时，普通视图停在这一段并排组之后的第一个普通章（向后读完前置章节时直接接上）。
   let parked = spineIndex;
@@ -258,6 +269,51 @@ export function planPresentationLayers(
     } else if (!exitLayer) {
       exitLayer = { key: uniquePagedLayerKey(preferred, layers), kind: "paged", spineIndex: exitIndex, role: "standby", edge: exitEdge };
       layers.unshift(exitLayer);
+    }
+  }
+
+  // In flip/curl (`overlayPairWindow`), retain already-resident standby paged exit
+  // layers on the opposite side of adjacent pair runs so toggling `warmDirection`
+  // (+1 <-> -1) on an ordinary or paired chapter never unmounts & remounts standby
+  // chapters (bounded to at most 1 standby exit per direction; collapses when
+  // `overlayPairWindow` is false or once outside the pair neighborhood).
+  if (resident?.overlayPairWindow && resident.previous?.length) {
+    for (const dir of [1, -1] as const) {
+      if (dir === warm) continue;
+      if (!current && !(dir === 1 ? nextPair : prevPair)) continue;
+      const targetIndex = findExitIndex(book, dir === 1 ? nextIndex : prevIndex, dir, peek);
+      if (targetIndex < 0 || targetIndex === spineIndex || peek(targetIndex) !== null) continue;
+      const edge: "start" | "end" = dir === -1 ? "end" : "start";
+      const previousExit = resident.previous.find(
+        (layer) =>
+          layer.kind === "paged" &&
+          layer.role === "standby" &&
+          layer.spineIndex === targetIndex &&
+          layer.edge === edge,
+      );
+      if (!previousExit) continue;
+      const existing = layers.find(
+        (layer) =>
+          layer.kind === "paged" &&
+          layer.role === "standby" &&
+          layer.spineIndex === targetIndex &&
+          layer.edge === edge,
+      );
+      if (existing) {
+        if (existing.key !== previousExit.key && !layers.some((layer) => layer !== existing && layer.key === previousExit.key)) {
+          if (nextPagedKey === existing.key) nextPagedKey = previousExit.key;
+          if (prevPagedKey === existing.key) prevPagedKey = previousExit.key;
+          existing.key = previousExit.key;
+        }
+        continue;
+      }
+      layers.unshift({
+        key: uniquePagedLayerKey(previousExit.key, layers),
+        kind: "paged",
+        spineIndex: targetIndex,
+        role: "standby",
+        edge,
+      });
     }
   }
 
@@ -325,6 +381,37 @@ export function planPresentationLayers(
     }
   }
 
+  let extraClassifyIndices: number[] | undefined;
+  if (resident?.overlayPairWindow) {
+    const existingPairKeys = new Set(
+      layers
+        .filter((layer): layer is Extract<PresentationLayer, { kind: "pair" }> => layer.kind === "pair")
+        .map((layer) => layer.key),
+    );
+    const overlayWindow = planOverlayPairWindow({
+      book,
+      spineIndex,
+      current,
+      prevPair,
+      nextPair,
+      prevIndex,
+      nextIndex,
+      warmDirection: warm,
+      peek,
+      existingPairKeys,
+      previous: resident.previous,
+    });
+    for (const entry of overlayWindow.extraPairs) {
+      const key = pairLayerKey(entry.spread);
+      if (!layers.some((layer) => layer.key === key)) {
+        layers.push({ key, kind: "pair", spread: entry.spread, spineIndex: entry.spineIndex, role: "standby" });
+      }
+    }
+    if (overlayWindow.extraClassifyIndices.length > 0) {
+      extraClassifyIndices = overlayWindow.extraClassifyIndices;
+    }
+  }
+
   const mainKey = current ? pairLayerKey(current) : pagedKey;
   return {
     layers,
@@ -336,6 +423,7 @@ export function planPresentationLayers(
     lookaheadIndex,
     exitIndex,
     exitKey: exitLayer?.key ?? null,
+    ...(extraClassifyIndices ? { extraClassifyIndices } : {}),
   };
 }
 

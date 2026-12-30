@@ -33,7 +33,11 @@ use std::{path::Path, time::Duration};
 //     `reading_activity` rows under this installation's `installationId`, and stamps 13.
 // 14: portable per-book ratings & reviews (`book_reviews`). 13 -> 14 backs up
 //     via Backup API, creates `book_reviews`, and stamps 14 without rewriting rows.
-const SCHEMA_VERSION: i64 = 14;
+// 15: custom-shelf nested folders & book placements (`organization.shelves.*.folders`
+//     / `bookFolders`, org schema v4). 14 -> 15 backs up via Backup API and stamps 15
+//     without rewriting rows; a v14 client refuses v15 instead of silently dropping
+//     custom-shelf folder fields on deserialization.
+const SCHEMA_VERSION: i64 = 15;
 const MAX_RETAINED_SCHEMA_BACKUPS: usize = 2;
 const DIRECTORY_TABLE: &str = "directory_bindings";
 const READING_ACTIVITY_TABLE: &str = "reading_activity";
@@ -476,7 +480,7 @@ mod schema_version_tests {
         assert_eq!(snap.log.days["2026-08-15"].first_minute, Some(1260));
         assert_eq!(snap.log.days["2026-08-15"].last_minute, Some(1267));
         let portable = store.snapshot().unwrap();
-        assert_eq!(portable.schema_version, 10);
+        assert_eq!(portable.schema_version, 12);
         assert_eq!(portable.reading_activity.len(), 1);
         let (_, by_date) = portable.reading_activity.iter().next().unwrap();
         assert_eq!(by_date["2026-08-15"][&hash].seconds, 420);
@@ -920,5 +924,47 @@ mod schema_version_tests {
         assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
         assert_eq!(db.query_row("SELECT count(*) FROM book_reviews", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(db.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    }
+
+    #[test]
+    fn v14_upgrades_to_v15_with_backup_and_no_row_rewrite() {
+        let (dir, path) = test_db();
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("testdata/local-schema-v1.sql")).unwrap();
+        for table in [
+            READING_ACTIVITY_TABLE,
+            CATALOG_TABLE,
+            READING_ACTIVITY_DEVICES_TABLE,
+            BOOK_REVIEWS_TABLE,
+        ] {
+            db.execute_batch(TABLES.iter().find(|(name, _)| *name == table).unwrap().1).unwrap();
+        }
+        db.execute_batch("PRAGMA user_version=14;").unwrap();
+        let before_org: String = db
+            .query_row("SELECT json FROM organization WHERE key='state'", [], |r| r.get(0))
+            .unwrap();
+        let store = PortableStore::open(&path).unwrap();
+        let copy = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .find(|f| f.file_name().to_string_lossy().contains(&format!(".before-v{SCHEMA_VERSION}-")))
+            .expect("v14 -> v15 upgrade must write a pre-upgrade SQLite backup");
+        let backup = Connection::open(copy.path()).unwrap();
+        assert_eq!(backup.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 14);
+        drop(store);
+        assert_eq!(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+        assert_eq!(
+            db.query_row("SELECT json FROM organization WHERE key='state'", [], |r| r.get::<_, String>(0)).unwrap(),
+            before_org
+        );
+        assert_eq!(db.query_row("SELECT count(*) FROM book_meta", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        // Reopening a v15 database is idempotent and does not write another backup.
+        drop(PortableStore::open(&path).unwrap());
+        let backup_count = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .filter(|f| {
+                let name = f.file_name();
+                let name = name.to_string_lossy();
+                name.contains(&format!(".before-v{SCHEMA_VERSION}-")) && name.ends_with(".sqlite")
+            })
+            .count();
+        assert_eq!(backup_count, 1);
     }
 }

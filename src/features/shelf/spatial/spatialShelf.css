@@ -139,6 +139,7 @@
   color: var(--muted);
 }
 .spatial-rows span:first-of-type { color: var(--accent); font-weight: 700; }
+.spatial-rows button .shelf-svg-icon { width: 14px; height: 14px; }
 #ruler {
   writing-mode: vertical-lr;
   width: 20px;
@@ -160,7 +161,7 @@
   width: min(344px, 100cqw - 16px);
   max-height: calc(100cqh - var(--spatial-top-inset) - 72px);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: none;
   padding: 16px;
   backdrop-filter: blur(16px);
   box-shadow: 0 8px 32px rgb(0 0 0 / 12%);

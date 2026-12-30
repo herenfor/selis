@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { spineItemPath } from "../../core/book";
-import type { ChapterPaginator, ChapterState, ReaderEndText } from "../../render/paginator";
+import type { ChapterPaginator, ChapterState, ReaderEndText, TurnMotionMode } from "../../render/paginator";
 import type { ReaderSettings } from "../../render/settings";
 import { textProjectionVersion } from "../../render/textProjection/compile";
 import { DEFAULT_TEXT_PROJECTION_PREFERENCES } from "../../render/textProjection/types";
@@ -20,6 +20,7 @@ import { observePagedReaderResize } from "../pagedReaderResize";
 import { PagedLayoutTransactionCoordinator } from "../pagedLayoutTransaction";
 import { createLatestReloadRunner, createSettingsReloadDebouncer } from "../settingsReload";
 import type { ChapterFillCoordinator, PaginatorSlot } from "../chapterFillCoordinator";
+import type { ChapterTurn } from "../chapterTurn";
 import type { JoinedSpreads } from "../joinedSpreads";
 import type { ChapterPreloadSchedule } from "../chapterPreloadSchedule";
 import type { TurnIntentBuffer, WheelTurnAccumulator, WheelTurnRateLimiter } from "../turnIntent";
@@ -63,8 +64,9 @@ export interface UsePagedNavigationAndSettingsOptions {
   readonly presentationStandbyRef: MutableRefObject<boolean>;
   readonly presentationHandoffRef: MutableRefObject<boolean>;
   readonly standbyThroughRef: MutableRefObject<number | null>;
-  readonly nativeSnapWantedRef: MutableRefObject<boolean>;
-  readonly coverMotionWantedRef: MutableRefObject<boolean>;
+  readonly turnMotionRef: MutableRefObject<TurnMotionMode>;
+  readonly hasPhotoBackgroundRef: MutableRefObject<boolean>;
+  readonly syncSnapshotBlocked: () => void;
   readonly autoAdvanceRef: MutableRefObject<boolean>;
   readonly lastStateRef: MutableRefObject<string>;
   readonly chapterNavigationRef: MutableRefObject<number>;
@@ -75,6 +77,7 @@ export interface UsePagedNavigationAndSettingsOptions {
   readonly seamRef: MutableRefObject<SeamSessionEntry | null>;
   readonly fills: ChapterFillCoordinator;
   readonly joins: JoinedSpreads;
+  readonly chapterTurn: ChapterTurn;
   readonly preloadSchedule: ChapterPreloadSchedule;
   readonly paintHandlesRef: MutableRefObject<Map<HTMLIFrameElement, ReaderPaintHandle>>;
   readonly refreshVisualPaintBackgrounds: () => void;
@@ -327,9 +330,12 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
         !explicitNavigation && oldIndex !== null && opts.fills.candidate(departed, startAtEnd ? -1 : 1) === spineIndex;
       const nextLiveWindow = oldIndex !== spineIndex ? opts.liveWindowIndices(spineIndex) : [];
       if (settingsChanged) {
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       } else if (oldIndex !== spineIndex) {
+        const retainedOutgoing = opts.chapterTurn.retainedOutgoingIframe;
         for (const slot of [...opts.spareSlotsRef.current]) {
+          if (slot.iframe === retainedOutgoing) continue;
           if (
             slot.spineIndex === null ||
             slot.spineIndex === spineIndex ||
@@ -340,23 +346,30 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
           }
         }
       }
+      const retainOverlayOutgoing =
+        !explicitNavigation &&
+        opts.chapterTurn.retainingOutgoing &&
+        opts.chapterTurn.retainedOutgoingIframe === departed.iframe;
       let activeSlot = departed;
       if (
-        opts.preloadAllowedRef.current &&
+        (opts.preloadAllowedRef.current || retainOverlayOutgoing) &&
         !opts.presentationStandbyRef.current &&
         !settingsChanged &&
         oldIndex !== null &&
         oldIndex !== spineIndex &&
-        (sharedEdge || nextLiveWindow.includes(oldIndex)) &&
-        (sharedEdge || !props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
+        (retainOverlayOutgoing || sharedEdge || nextLiveWindow.includes(oldIndex)) &&
+        (retainOverlayOutgoing || sharedEdge || !props.seamTargetEligible || props.seamTargetEligible(oldIndex)) &&
         departed.ready &&
         departed.state.status === "ready" &&
         departed.paginator.isDisplayReady &&
         departed.path === departed.paginator.getCurrentPath() &&
-        (sharedEdge || !opts.fillStale(departed))
+        (retainOverlayOutgoing || sharedEdge || !opts.fillStale(departed))
       ) {
         const frame = LIVE_READER_FRAMES.find(
-          (candidate) => candidate !== departed.frame && !opts.spareSlotsRef.current.some((slot) => slot.frame === candidate),
+          (candidate) =>
+            candidate !== departed.frame &&
+            !opts.spareSlotsRef.current.some((slot) => slot.frame === candidate) &&
+            opts.iframeForFrame(candidate) !== null,
         );
         const iframe = frame && opts.iframeForFrame(frame);
         if (frame && iframe) {
@@ -484,6 +497,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
       } else {
         opts.clearSeamPrewarm();
         opts.resetFullBookWarmup();
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       }
       settingsIdentityRef.current = { settings, userFonts: props.userFonts };
@@ -499,6 +513,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     if (plan.action === "document-reload" || !opts.livePreviewRef.current) {
       opts.sparesStaleFromPreviewRef.current = false;
       opts.resetFullBookWarmup();
+      if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
       opts.disposeSpareSlots();
     } else {
       if (!opts.sparesStaleFromPreviewRef.current) {
@@ -586,6 +601,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     livePreviewSeenRef.current = false;
     if (opts.sparesStaleFromPreviewRef.current) {
       opts.sparesStaleFromPreviewRef.current = false;
+      if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
       opts.disposeSpareSlots();
     }
     if (previewReflowRafRef.current !== 0) {
@@ -614,6 +630,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
     if (opts.textProjectionVersionRef.current === version) return;
     opts.textProjectionVersionRef.current = version;
     opts.resetFullBookWarmup();
+    if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
     opts.disposeSpareSlots();
     const p = opts.paginatorRef.current;
     if (!p) return;
@@ -680,6 +697,7 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
         if (!props.wheelTurnLimiter) wheelTurnLimiter.reset();
         opts.clearSeamPrewarm();
         opts.resetFullBookWarmup();
+        if (opts.chapterTurn.retainedOutgoingIframe) opts.chapterTurn.clear();
         opts.disposeSpareSlots();
       },
       () => {
@@ -698,15 +716,41 @@ export function usePagedNavigationAndSettings(opts: UsePagedNavigationAndSetting
   }, [props.inputPaused]);
 
   useEffect(() => {
-    const slide = opts.nativeSnapWantedRef.current;
-    const cover = opts.coverMotionWantedRef.current;
-    opts.activeSlotRef.current?.paginator?.setNativeSnapPaging?.(slide);
-    opts.activeSlotRef.current?.paginator?.setCoverPaging?.(cover);
+    const mode = opts.turnMotionRef.current;
+    opts.activeSlotRef.current?.paginator?.setTurnMotion?.(mode);
     for (const slot of opts.spareSlotsRef.current) {
-      slot.paginator?.setNativeSnapPaging?.(slide);
-      slot.paginator?.setCoverPaging?.(cover);
+      slot.paginator?.setTurnMotion?.(mode);
     }
-  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.nativeSnapWantedRef, opts.coverMotionWantedRef]);
+  }, [settings.turnAnimation, opts.activeSlotRef, opts.spareSlotsRef, opts.turnMotionRef]);
+
+  useEffect(() => {
+    opts.syncSnapshotBlocked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- syncSnapshotBlocked reads current refs for active/spare slots.
+  }, [
+    props.snapshotBlocked,
+    props.inputPaused,
+    props.livePreview,
+    props.tabSuspended,
+    props.presentationStandby,
+  ]);
+
+  useEffect(() => {
+    const active = opts.hasPhotoBackgroundRef.current;
+    opts.activeSlotRef.current?.paginator?.setHasPhotoBackground?.(active);
+    for (const slot of opts.spareSlotsRef.current) {
+      slot.paginator?.setHasPhotoBackground?.(active);
+    }
+  }, [props.hasPhotoBackground, opts.activeSlotRef, opts.spareSlotsRef, opts.hasPhotoBackgroundRef]);
+
+  const prevBackgroundMediaKeyRef = useRef(props.backgroundMediaKey);
+  useEffect(() => {
+    if (prevBackgroundMediaKeyRef.current === props.backgroundMediaKey) return;
+    prevBackgroundMediaKeyRef.current = props.backgroundMediaKey;
+    opts.activeSlotRef.current?.paginator?.invalidateSnapshot?.();
+    for (const slot of opts.spareSlotsRef.current) {
+      slot.paginator?.invalidateSnapshot?.();
+    }
+  }, [props.backgroundMediaKey, opts.activeSlotRef, opts.spareSlotsRef]);
 
   return {
     applyThemeInPlaceRef,

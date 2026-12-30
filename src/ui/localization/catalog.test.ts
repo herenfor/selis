@@ -7,6 +7,16 @@ import type { Translate } from "./UiLanguageProvider";
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
 
 describe("UI message catalogs", () => {
+  it("names the curl separately from the hardcover flip in every language", () => {
+    expect([zhCN, zhTW, en].map(c => c["aa.turn.curl"])).toEqual(["仿真卷页", "仿真捲頁", "Page curl"]);
+    for (const catalog of [zhCN, zhTW, en]) {
+      expect(catalog["aa.turn.flip"]).not.toBe(catalog["aa.turn.curl"]);
+      for (const mode of ["slide", "cover", "flip", "curl", "fade", "none"] as const) {
+        expect(catalog[`aa.turn.${mode}.desc`], mode).toBeTruthy();
+      }
+    }
+  });
+
   it("registers every catalog once, with keys inside its own namespace", () => {
     const namespaces = CATALOGS.map((catalog) => catalog.namespace);
     expect(new Set(namespaces).size).toBe(namespaces.length);
