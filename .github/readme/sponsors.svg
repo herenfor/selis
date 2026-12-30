@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="252" viewBox="0 0 860 252" role="img" aria-label="SeLis 赞助致谢 · Sponsors" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="282" viewBox="0 0 860 282" role="img" aria-label="SeLis 赞助致谢 · Sponsors" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
   <title>SeLis 赞助致谢 · Sponsors</title>
   <defs>
     <style>
@@ -19,6 +19,14 @@
     .date, .featured-link { font-size: 12px; font-variant-numeric: tabular-nums; }
     .pill { fill: #f2eee5; stroke: #e6dfd3; stroke-width: 1; }
     .pill-name { font-size: 13px; }
+    .scroll-rule, .colophon-rule { stroke: #e6dfd3; stroke-width: 1; }
+    .companion-card { fill: #fbf8f1; stroke: #dfd3bc; stroke-width: 1; stroke-dasharray: 5 4; }
+    .companion-emblem { fill: #f5ecd8; stroke: #e3d3b3; stroke-width: 1; }
+    .companion-title { fill: #1f2328; font-size: 13.5px; font-weight: 650; }
+    .companion-tiers { font-size: 12px; font-weight: 600; }
+    .companion-sub { fill: #6f6a60; font-size: 11.5px; }
+    .colophon { fill: #6f6a60; font-size: 12px; }
+    .colophon-strong { fill: #9a6700; font-weight: 650; }
     .empty-card { fill: #fbf9f5; stroke: #e6dfd3; stroke-width: 1; stroke-dasharray: 5 5; }
     .empty-title { fill: #1f2328; font-size: 16px; font-weight: 600; }
     .empty-sub { fill: #6f6a60; font-size: 12.5px; }
@@ -34,18 +42,26 @@
       .featured-monogram { fill: #16181d; }
       .patron-card { fill: #1d2027; stroke: #3a3324; }
       .pill { fill: #1d2027; stroke: #2d3139; }
+      .scroll-rule, .colophon-rule { stroke: #2d3139; }
+      .companion-card { fill: #1b1d23; stroke: #3d3526; }
+      .companion-emblem { fill: #2a2419; stroke: #574523; }
+      .companion-title { fill: #e6edf3; }
+      .companion-sub { fill: #9aa4b2; }
+      .colophon { fill: #9aa4b2; }
+      .colophon-strong { fill: #e3b341; }
       .empty-card { fill: #191c22; stroke: #2d3139; }
       .empty-title { fill: #e6edf3; }
       .empty-sub { fill: #9aa4b2; }
     }
     </style>
   </defs>
-  <rect class="card" x="0.5" y="0.5" width="859" height="251" rx="18"/>
+  <rect class="card" x="0.5" y="0.5" width="859" height="281" rx="18"/>
   <text class="ink" x="36" y="48" font-size="22" font-weight="700">赞助致谢 · Sponsors</text>
   <text class="muted" x="36" y="74" font-size="12.5">感谢每一位在爱发电支持 SeLis 持续开发与维护的读者 · 永久收录（按赞助时间倒序）</text>
   <rect class="afdian-badge" x="700" y="24" width="124" height="30" rx="15"/>
   <text class="accent" x="714" y="44" font-size="12">♥</text>
   <text class="muted" x="730" y="44" font-size="12" font-weight="600">Afdian · 爱发电</text>
+  <line class="scroll-rule" x1="36" y1="90.5" x2="824" y2="90.5"/>
   <text class="accent" x="36" y="122" font-size="15" font-weight="650">✦ 星火鸣谢 · BENEFACTORS</text>
   <g class="featured">
   <rect class="featured-card" x="36" y="134" width="388" height="84" rx="14"/>
@@ -58,4 +74,15 @@
   <text class="date" x="410" y="167" text-anchor="end">2026-12-14</text>
   <text class="note" x="98" y="193" textLength="163" lengthAdjust="spacingAndGlyphs">祝福尼切尔毕业工作都顺利。</text>
   </g>
+  <g class="featured-companion">
+  <rect class="companion-card" x="436" y="134" width="388" height="84" rx="14"/>
+  <circle class="companion-emblem" cx="470" cy="176" r="18"/>
+  <text class="accent" x="470" y="181" text-anchor="middle" font-size="15">✦</text>
+  <text class="companion-title" x="500" y="159">虚位以待 · 感谢点亮一方安静的阅读角落</text>
+  <text class="companion-tiers" x="500" y="180"><tspan class="accent">✦ 星火鸣谢</tspan><tspan class="muted"> · </tspan><tspan class="amber">◈ 执灯支持</tspan><tspan class="muted"> · </tspan><tspan class="violet">微光同行</tspan></text>
+  <text class="companion-sub" x="500" y="200">永久收录于 SPONSORS.md 与每个发行版「关于」页</text>
+  </g>
+  <line class="colophon-rule" x1="36" y1="238.5" x2="824" y2="238.5"/>
+  <text class="colophon" x="36" y="265"><tspan class="accent">✦</tspan> 每日自爱发电自动同步 · 点击画卷查看完整致谢名册</text>
+  <text class="colophon" x="824" y="265" text-anchor="end">社区测试致谢 · <tspan class="colophon-strong">@mcss1314</tspan>（主要测试人员 / Primary Tester）</text>
 </svg>

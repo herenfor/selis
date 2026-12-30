@@ -592,6 +592,8 @@ function overflowNote(hiddenCount) {
 const EMPTY_HEIGHT = 128;
 /** Extra band appended below the card content when the roster is capped. */
 const OVERFLOW_HEIGHT = 48;
+/** Bottom colophon strip noting daily Afdian sync and testing appreciation. */
+const COLOPHON_HEIGHT = 44;
 
 function pillWidth(name) {
   return Math.min(250, Math.max(96, Math.ceil(estimateTextWidth(name, 13) + 34)));
@@ -648,6 +650,14 @@ const SVG_STYLE = `
     .date, .featured-link { font-size: 12px; font-variant-numeric: tabular-nums; }
     .pill { fill: #f2eee5; stroke: #e6dfd3; stroke-width: 1; }
     .pill-name { font-size: 13px; }
+    .scroll-rule, .colophon-rule { stroke: #e6dfd3; stroke-width: 1; }
+    .companion-card { fill: #fbf8f1; stroke: #dfd3bc; stroke-width: 1; stroke-dasharray: 5 4; }
+    .companion-emblem { fill: #f5ecd8; stroke: #e3d3b3; stroke-width: 1; }
+    .companion-title { fill: #1f2328; font-size: 13.5px; font-weight: 650; }
+    .companion-tiers { font-size: 12px; font-weight: 600; }
+    .companion-sub { fill: #6f6a60; font-size: 11.5px; }
+    .colophon { fill: #6f6a60; font-size: 12px; }
+    .colophon-strong { fill: #9a6700; font-weight: 650; }
     .empty-card { fill: #fbf9f5; stroke: #e6dfd3; stroke-width: 1; stroke-dasharray: 5 5; }
     .empty-title { fill: #1f2328; font-size: 16px; font-weight: 600; }
     .empty-sub { fill: #6f6a60; font-size: 12.5px; }
@@ -663,6 +673,13 @@ const SVG_STYLE = `
       .featured-monogram { fill: #16181d; }
       .patron-card { fill: #1d2027; stroke: #3a3324; }
       .pill { fill: #1d2027; stroke: #2d3139; }
+      .scroll-rule, .colophon-rule { stroke: #2d3139; }
+      .companion-card { fill: #1b1d23; stroke: #3d3526; }
+      .companion-emblem { fill: #2a2419; stroke: #574523; }
+      .companion-title { fill: #e6edf3; }
+      .companion-sub { fill: #9aa4b2; }
+      .colophon { fill: #9aa4b2; }
+      .colophon-strong { fill: #e3b341; }
       .empty-card { fill: #191c22; stroke: #2d3139; }
       .empty-title { fill: #e6edf3; }
       .empty-sub { fill: #9aa4b2; }
@@ -750,6 +767,21 @@ function drawHeading(body, y, color, title) {
   return y + SECTION_HEAD;
 }
 
+function drawCompanion(body, x, y, height) {
+  const centerY = y + height / 2;
+  const textX = x + 64;
+  body.push(
+    `<g class="featured-companion">`,
+    `<rect class="companion-card" x="${x}" y="${y}" width="${CARD_WIDTH}" height="${height}" rx="14"/>`,
+    `<circle class="companion-emblem" cx="${x + 34}" cy="${centerY}" r="18"/>`,
+    `<text class="accent" x="${x + 34}" y="${centerY + 5}" text-anchor="middle" font-size="15">✦</text>`,
+    `<text class="companion-title" x="${textX}" y="${centerY - 17}">虚位以待 · 感谢点亮一方安静的阅读角落</text>`,
+    `<text class="companion-tiers" x="${textX}" y="${centerY + 4}"><tspan class="accent">✦ 星火鸣谢</tspan><tspan class="muted"> · </tspan><tspan class="amber">◈ 执灯支持</tspan><tspan class="muted"> · </tspan><tspan class="violet">微光同行</tspan></text>`,
+    `<text class="companion-sub" x="${textX}" y="${centerY + 24}">永久收录于 SPONSORS.md 与每个发行版「关于」页</text>`,
+    `</g>`,
+  );
+}
+
 function drawCards(body, y, cards, featured) {
   if (!cards.length) return y;
   y = featured ? drawHeading(body, y, "accent", "✦ 星火鸣谢 · BENEFACTORS")
@@ -765,6 +797,9 @@ function drawCards(body, y, cards, featured) {
       if (featured) drawFeatured(body, item, x, y, height);
       else drawPatron(body, item, x, y);
     });
+    if (featured && row.length === 1) {
+      drawCompanion(body, SVG_PADDING + CARD_WIDTH + CARD_GAP, y, height);
+    }
     y += height + CARD_GAP;
   }
   return y - CARD_GAP + SECTION_TAIL;
@@ -804,7 +839,18 @@ function svgHeader(height) {
     `<rect class="afdian-badge" x="700" y="24" width="124" height="30" rx="15"/>`,
     `<text class="accent" x="714" y="44" font-size="12">♥</text>`,
     `<text class="muted" x="730" y="44" font-size="12" font-weight="600">Afdian · 爱发电</text>`,
+    `<line class="scroll-rule" x1="${SVG_PADDING}" y1="90.5" x2="${SVG_WIDTH - SVG_PADDING}" y2="90.5"/>`,
   ];
+}
+
+function drawColophon(body, height) {
+  const ruleY = height - COLOPHON_HEIGHT + 0.5;
+  const baseline = height - 17;
+  body.push(
+    `<line class="colophon-rule" x1="${SVG_PADDING}" y1="${ruleY}" x2="${SVG_WIDTH - SVG_PADDING}" y2="${ruleY}"/>`,
+    `<text class="colophon" x="${SVG_PADDING}" y="${baseline}"><tspan class="accent">✦</tspan> 每日自爱发电自动同步 · 点击画卷查看完整致谢名册</text>`,
+    `<text class="colophon" x="${SVG_WIDTH - SVG_PADDING}" y="${baseline}" text-anchor="end">社区测试致谢 · <tspan class="colophon-strong">@mcss1314</tspan>（主要测试人员 / Primary Tester）</text>`,
+  );
 }
 
 /** Pure renderer: only permanent tiers determine placement and overflow. */
@@ -822,12 +868,13 @@ export function renderSponsorsSvg(snapshot, {
   y = drawCards(body, y, visiblePatrons, false);
   y = drawSupporters(body, y, visibleSupporters);
   if (!total) y = drawEmpty(body, y);
-  const height = y + 16 + (hiddenCount ? OVERFLOW_HEIGHT : 0);
+  const height = y + 2 + (hiddenCount ? OVERFLOW_HEIGHT : 0) + COLOPHON_HEIGHT;
   if (hiddenCount) {
-    const ruleY = height - OVERFLOW_HEIGHT + 0.5;
+    const ruleY = height - COLOPHON_HEIGHT - OVERFLOW_HEIGHT + 0.5;
     body.push(`<line class="overflow-rule" x1="${SVG_PADDING}" y1="${ruleY}" x2="${SVG_WIDTH - SVG_PADDING}" y2="${ruleY}"/>`);
-    body.push(`<text class="overflow-note" x="${SVG_WIDTH / 2}" y="${height - 18}" text-anchor="middle">${escapeXml(overflowNote(hiddenCount))}</text>`);
+    body.push(`<text class="overflow-note" x="${SVG_WIDTH / 2}" y="${height - COLOPHON_HEIGHT - 18}" text-anchor="middle">${escapeXml(overflowNote(hiddenCount))}</text>`);
   }
+  drawColophon(body, height);
   const label = "SeLis 赞助致谢 · Sponsors";
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -909,7 +956,7 @@ export function renderSponsorsMarkdown(snapshot) {
     ``,
     `---`,
     ``,
-    `${syncedOn ? `最近同步日期 · Last synced: \`${syncedOn}\` · ` : ""}[前往爱发电支持 SeLis · Support SeLis on Afdian](${AFDIAN_SPONSOR_URL}) · [中文说明](README.zh.md) · [English README](README.md)`,
+    `${syncedOn ? `最近同步日期 · Last synced: \`${syncedOn}\` · ` : ""}[前往爱发电支持 SeLis · Support SeLis on Afdian](${AFDIAN_SPONSOR_URL}) · [简体中文说明](README.zh.md) · [繁體中文說明](README.zh-TW.md) · [English README](README.md)`,
     ``,
   ].join("\n");
 }

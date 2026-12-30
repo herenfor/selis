@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="296" height="36" viewBox="0 0 296 36" role="img" aria-label="爱发电支持 · Sponsor on Afdian" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <title>爱发电支持 · Sponsor on Afdian</title>
+  <defs>
+    <style>
+      .bg { fill: #9a6700; stroke: #845800; stroke-width: 1; }
+      .label { fill: #fffdf7; font-size: 13px; font-weight: 650; }
+      .sep { fill: #f5dfb0; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #e3b341; stroke: #f0c965; }
+        .label { fill: #16181d; }
+        .sep { fill: #574523; }
+      }
+    </style>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="295" height="35" rx="17.5"/>
+  <text class="label" x="148" y="22.5" text-anchor="middle">♥ 爱发电支持 <tspan class="sep">·</tspan> Sponsor on Afdian ↗</text>
+</svg>

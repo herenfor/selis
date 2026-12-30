@@ -613,6 +613,33 @@ describe("SVG rendering", () => {
     const withSupporters = renderSponsorsSvg(snapshot([supporter({})]));
     assert.ok(!withSupporters.includes("虚位以待"));
     assert.ok(withSupporters.includes("微光同行 · SUPPORTERS"));
+    assert.ok(withSupporters.includes("@mcss1314"));
+    assert.ok(withSupporters.includes("主要测试人员 / Primary Tester"));
+  });
+
+  it("fills the odd right-hand featured slot with a balanced companion card and omits it on even rows", () => {
+    const singleFeatured = renderSponsorsSvg(snapshot([featured({ name: "niqieer", note: "祝福尼切尔毕业工作都顺利。" })]));
+    const doc = parseSvg(singleFeatured);
+    const companionRect = Array.from(doc.getElementsByTagName("rect"))
+      .find((node) => node.getAttribute("class") === "companion-card");
+    assert.ok(companionRect, "expected a companion card when featured count is odd");
+    assert.equal(companionRect.getAttribute("x"), "436");
+    assert.equal(companionRect.getAttribute("width"), "388");
+    assert.equal(companionRect.getAttribute("height"), "84");
+    assert.equal(companionRect.getAttribute("rx"), "14");
+    assert.ok(singleFeatured.includes("虚位以待 · 感谢点亮一方安静的阅读角落"));
+    assert.ok(singleFeatured.includes("✦ 星火鸣谢"));
+    assert.ok(singleFeatured.includes("◈ 执灯支持"));
+    assert.ok(singleFeatured.includes("微光同行"));
+    assert.ok(singleFeatured.includes("永久收录于 SPONSORS.md 与每个发行版「关于」页"));
+    assert.ok(singleFeatured.includes("@mcss1314"));
+
+    const evenFeatured = renderSponsorsSvg(snapshot([
+      featured({ id: "1", name: "First" }),
+      featured({ id: "2", name: "Second" }),
+    ]));
+    parseSvg(evenFeatured);
+    assert.ok(!evenFeatured.includes('class="featured-companion"'));
   });
 
   it("grows with the number of rows", () => {
@@ -677,7 +704,7 @@ describe("SVG rendering", () => {
     assert.equal(overflowNote.getAttribute("text-anchor"), "middle");
     assert.equal(overflowNote.textContent, "… 及另外 8 位支持者已永久收录 · 点击卡片查看完整致谢名册 (SPONSORS.md) →");
     const rules = Array.from(document.getElementsByTagName("line"), (node) => node.getAttribute("class"));
-    assert.deepEqual(rules, ["overflow-rule"]);
+    assert.deepEqual(rules, ["scroll-rule", "overflow-rule", "colophon-rule"]);
     assert.ok(source.includes("stroke: #e6dfd3"));
     assert.ok(source.includes("stroke: #2d3139"));
     assert.ok(source.includes(".overflow-note { fill: #6f6a60; font-size: 12.5px; font-weight: 600; }"));
@@ -758,7 +785,7 @@ describe("SPONSORS.md honor roll", () => {
     // Verbatim template and a single trailing newline.
     assert.ok(markdown.startsWith("# 赞助与致谢名册 · Sponsors & Credits\n"));
     assert.ok(markdown.includes("> 本名册由 GitHub Actions 每日自爱发电自动同步生成，仅记录展示昵称、档位与最近赞助日期（按时间倒序排列，后赞助者排在上方），不收集或公开任何原始账号 ID、订单号与具体金额。"));
-    assert.ok(markdown.includes("最近同步日期 · Last synced: `2025-06-01` · [前往爱发电支持 SeLis · Support SeLis on Afdian](https://afdian.com/a/herenfor) · [中文说明](README.zh.md) · [English README](README.md)"));
+    assert.ok(markdown.includes("最近同步日期 · Last synced: `2025-06-01` · [前往爱发电支持 SeLis · Support SeLis on Afdian](https://afdian.com/a/herenfor) · [简体中文说明](README.zh.md) · [繁體中文說明](README.zh-TW.md) · [English README](README.md)"));
     assert.ok(markdown.endsWith("[English README](README.md)\n") && !markdown.endsWith("\n\n"));
   });
 

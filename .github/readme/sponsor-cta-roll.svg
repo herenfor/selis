@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="292" height="36" viewBox="0 0 292 36" role="img" aria-label="完整致谢名册 · Full Honor Roll" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <title>完整致谢名册 · Full Honor Roll</title>
+  <defs>
+    <style>
+      .bg { fill: #faf8f4; stroke: #dfd6c5; stroke-width: 1; }
+      .icon { fill: #9a6700; }
+      .label { fill: #1f2328; font-size: 13px; font-weight: 600; }
+      .sep { fill: #8c8577; }
+      .sub { fill: #59636e; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #191c22; stroke: #353a45; }
+        .icon { fill: #e3b341; }
+        .label { fill: #e6edf3; }
+        .sep { fill: #6e7681; }
+        .sub { fill: #9aa4b2; }
+      }
+    </style>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="291" height="35" rx="17.5"/>
+  <text class="label" x="146" y="22.5" text-anchor="middle"><tspan class="icon">✦</tspan> 完整致谢名册 <tspan class="sep">·</tspan> <tspan class="sub">Full Honor Roll →</tspan></text>
+</svg>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="36" viewBox="0 0 230 36" role="img" aria-label="特别测试致谢 · @mcss1314" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <title>特别测试致谢 · @mcss1314</title>
+  <defs>
+    <style>
+      .bg { fill: #faf8f4; stroke: #dfd6c5; stroke-width: 1; }
+      .icon, .handle { fill: #9a6700; font-weight: 650; }
+      .label { fill: #1f2328; font-size: 13px; font-weight: 600; }
+      .sep { fill: #8c8577; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #191c22; stroke: #353a45; }
+        .icon, .handle { fill: #e3b341; }
+        .label { fill: #e6edf3; }
+        .sep { fill: #6e7681; }
+      }
+    </style>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="229" height="35" rx="17.5"/>
+  <text class="label" x="115" y="22.5" text-anchor="middle"><tspan class="icon">✓</tspan> 特别测试致谢 <tspan class="sep">·</tspan> <tspan class="handle">@mcss1314</tspan></text>
+</svg>
