@@ -1873,8 +1873,8 @@ select option {
 }
 
 .shelf-move-icon-btn .shelf-svg-icon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 
 @media (hover: hover) {
@@ -1986,7 +1986,11 @@ select option {
 
 .shelf-move-item-icon {
   flex: none;
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   color: var(--accent);
 }
 

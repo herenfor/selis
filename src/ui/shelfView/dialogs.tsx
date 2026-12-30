@@ -472,7 +472,7 @@ export function ShelfMoveDialog(props: ShelfMoveDialogProps) {
               title={t("shelfFolder.move.noteToggle")}
               onClick={() => setNoteOpen((open) => !open)}
             >
-              <HelpCircleIcon size={16} />
+              <HelpCircleIcon size={15} />
             </button>
             <button
               type="button"

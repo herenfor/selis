@@ -190,14 +190,19 @@
 }
 
 .lan-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
   color: var(--error);
 }
 
 .lan-banner-icon svg {
   width: 20px;
   height: 20px;
-  margin-top: 1px;
 }
 
 /* ---------- last batch result ---------- */
@@ -228,7 +233,13 @@
 }
 
 .lan-batch-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
   color: var(--accent);
 }
 
@@ -243,7 +254,6 @@
 .lan-batch-icon svg {
   width: 20px;
   height: 20px;
-  margin-top: 1px;
 }
 
 /* ---------- start ---------- */
@@ -462,6 +472,7 @@
   place-items: center;
   flex: none;
   width: 28px;
+  height: 28px;
   color: var(--muted);
 }
 
@@ -479,6 +490,8 @@
   display: grid;
   place-items: center;
   flex: none;
+  width: 20px;
+  height: 20px;
   color: color-mix(in srgb, var(--muted) 80%, transparent);
   transition: transform var(--motion-base, 220ms) var(--ease-standard, ease);
 }

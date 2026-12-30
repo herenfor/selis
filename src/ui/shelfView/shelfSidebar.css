@@ -303,14 +303,9 @@
 
 .shelf-sidebar-tree-gap {
   flex: none;
-  width: 12px;
+  width: 16px;
   height: 24px;
   margin-left: 2px;
-}
-
-.shelf-sidebar-tree-row:is([data-depth="2"], [data-depth="3"], [data-depth="4"]) .shelf-sidebar-tree-gap {
-  width: 8px;
-  margin-left: 0;
 }
 
 .shelf-sidebar-tree-caret .shelf-svg-icon {
@@ -381,6 +376,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
   color: var(--muted);
 }
 
@@ -389,12 +386,14 @@
   height: 15px;
 }
 
-/* 文件夹树行前置小图标（14px，克制柔和） */
+/* 文件夹树行前置小图标（14px 居中于统一 16px 槽位，克制柔和） */
 .shelf-sidebar-folder-icon {
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
   color: color-mix(in srgb, var(--muted) 88%, transparent);
   transition: color var(--motion-fast, 140ms) var(--ui-ease);
 }
@@ -498,11 +497,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
 }
 
 .shelf-sidebar-action-icon .shelf-svg-icon {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 /* 自定义书架低调编辑图标：桌面悬停或焦点时在右侧柔滑浮现，零文字抖动 */
@@ -578,7 +579,7 @@
 .shelf-sidebar-settings-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -705,13 +706,8 @@
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-tree-gap {
-  width: 14px;
+  width: 18px;
   margin-left: 1px;
-}
-
-.app[data-touch-ui="true"] .shelf-sidebar-tree-row:is([data-depth="2"], [data-depth="3"], [data-depth="4"]) .shelf-sidebar-tree-gap {
-  width: 8px;
-  margin-left: 0;
 }
 
 .app[data-touch-ui="true"] .shelf-sidebar-section-toggle {

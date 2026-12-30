@@ -409,6 +409,11 @@
 
 .shelf-space-check {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
   margin-left: auto;
   color: var(--accent);
 }
@@ -477,8 +482,8 @@
 }
 
 .shelf-search-trigger-btn .shelf-svg-icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 @media (hover: hover) {
@@ -697,8 +702,8 @@
 }
 
 .shelf-btn-primary .shelf-svg-icon {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 @media (hover: hover) {
@@ -907,6 +912,8 @@
 }
 
 .shelf-import-split .shelf-import-caret .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
   transition: transform var(--motion-base, 220ms) var(--ease-emphasized);
 }
 
@@ -922,7 +929,8 @@
   top: calc(100% + 8px);
   right: 0;
   z-index: calc(var(--z-ui-mobile-bar) + 20);
-  width: 288px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 100px);
   border-radius: var(--r-md);
   border: var(--hairline) solid var(--dropdown-border);
@@ -952,11 +960,16 @@
   opacity: 0.001;
 }
 
-.shelf-import-menu-item {
+.shelf-import-menu-item,
+.shelf-import-menu-check {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 9px 10px;
+  width: 100%;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: 8px 10px;
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
@@ -969,7 +982,8 @@
 
 /* 触屏点按后 :hover 会粘住，只给真正可悬停的指针。 */
 @media (hover: hover) and (pointer: fine) {
-  .shelf-import-menu-item:hover:not(:disabled) {
+  .shelf-import-menu-item:hover:not(:disabled),
+  .shelf-import-menu-check:hover {
     background: var(--shelf-paper-active);
   }
 }
@@ -986,8 +1000,8 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: var(--icon-slot-menu, 34px);
+  height: var(--icon-slot-menu, 34px);
   border-radius: var(--r-sm);
   background: var(--shelf-paper-tint);
   color: var(--fg);
@@ -999,6 +1013,7 @@
 }
 
 .shelf-import-menu-text {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1008,40 +1023,50 @@
 .shelf-import-menu-text strong {
   font-size: var(--fs-emph);
   font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shelf-import-menu-text small {
   color: var(--muted);
   font-size: var(--fs-caption);
-  line-height: 1.4;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.shelf-import-menu-check {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 4px;
-  padding: 10px 10px 8px;
-  border-top: var(--hairline) solid var(--shelf-paper-hairline);
-  color: var(--fg);
-  cursor: pointer;
+.shelf-import-menu-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--shelf-paper-hairline);
 }
 
-.shelf-import-menu-check + .shelf-import-menu-check {
-  margin-top: 0;
-  border-top: 0;
+.shelf-import-menu-switch-input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  pointer-events: none;
 }
 
-.shelf-import-menu-check input {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin: 0 8px;
-  accent-color: var(--accent);
-  cursor: pointer;
+.shelf-import-menu-switch-input:checked + .ui-switch-track {
+  background: var(--accent);
 }
 
-.shelf-import-menu-check + .shelf-import-menu-hint { margin-top: 0; }
+.shelf-import-menu-switch-input:checked + .ui-switch-track::after {
+  transform: translateX(16px);
+}
+
+.shelf-import-menu-switch-input:focus-visible + .ui-switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shelf-import-menu-check + .shelf-import-menu-hint { margin-top: 4px; }
 
 .shelf-import-menu-hint {
   margin: 4px 10px 6px;
@@ -1049,6 +1074,7 @@
   border-top: var(--hairline) solid var(--shelf-paper-hairline);
   color: var(--muted);
   font-size: var(--fs-caption);
+  line-height: 1.45;
 }
 
 /* 批选顶栏：左（无框退出图标 + 已选计数）与右（无框全选键）严格同高、零垂直跳变 */
@@ -1412,6 +1438,11 @@
 }
 
 .shelf-titlebar-integrated .shelf-btn-primary .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.shelf-titlebar-integrated .shelf-import-split .shelf-import-caret .shelf-svg-icon {
   width: 13px;
   height: 13px;
 }

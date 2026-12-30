@@ -839,6 +839,8 @@
   letter-spacing: 0.02em;
 }
 
+.shelf-resume-tag .shelf-svg-icon { width: 14px; height: 14px; }
+
 .shelf-resume-time { color: var(--muted); }
 
 .shelf-resume-title {
@@ -924,6 +926,7 @@
 }
 
 .shelf-btn-resume:active { transform: translateY(0) scale(0.99); }
+.shelf-btn-resume .shelf-svg-icon { width: 14px; height: 14px; }
 
 .shelf-resume-key-hint {
   font-size: var(--fs-caption);
@@ -961,6 +964,8 @@
     border-color: color-mix(in srgb, var(--fg) 22%, var(--bg));
   }
 }
+
+.shelf-more-reading-btn .shelf-svg-icon { width: 14px; height: 14px; }
 
 .shelf-more-reading-popover {
   --dropdown-bg: var(--bg);
@@ -1045,6 +1050,8 @@
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   transform: scale(0.94);
 }
+
+.shelf-resume-toggle-btn .shelf-svg-icon { width: 14px; height: 14px; }
 
 :root[data-motion="reduced"] :is(
   .shelf-resume-recent-thumb:hover:not(:disabled),

@@ -381,10 +381,31 @@
 .shelf-folder-active-menu {
   top: calc(100% + 4px);
   right: 0;
-  min-width: 132px;
+  min-width: 148px;
   border-radius: var(--r-md);
   z-index: var(--z-ui-popover);
   transform-origin: top right;
+}
+
+.shelf-folder-active-menu .shelf-folder-menu-item {
+  justify-content: flex-start;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.shelf-folder-active-menu .shelf-folder-menu-item > .shelf-svg-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
+.shelf-folder-active-menu .shelf-folder-menu-item.danger {
+  color: var(--error);
+}
+
+.shelf-folder-active-menu .shelf-folder-menu-item.danger > .shelf-svg-icon {
+  color: inherit;
 }
 
 .shelf-category-popover-menu > .ui-dropdown-content,
@@ -506,9 +527,16 @@
 
 .shelf-folder-menu-item { text-align: left; }
 .shelf-folder-menu-new-btn {
-  gap: 6px;
+  gap: 8px;
   color: var(--accent);
   font-weight: 500;
+  text-align: left;
+}
+
+.shelf-folder-menu-new-btn > .shelf-svg-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
 }
 
 @media (hover: hover) {
@@ -516,6 +544,9 @@
     background: var(--shelf-paper-tint);
   }
   .shelf-folder-menu-item:hover { background: var(--shelf-paper-tint); }
+  .shelf-folder-active-menu .shelf-folder-menu-item.danger:hover {
+    background: color-mix(in srgb, var(--error) 12%, transparent);
+  }
   .shelf-folder-menu-new-btn:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 }
 
@@ -579,6 +610,8 @@
 
 .shelf-folder-tree-caret { width: 24px; height: 28px; }
 .shelf-folder-tree-caret .shelf-svg-icon {
+  width: 14px;
+  height: 14px;
   transform: rotate(-90deg);
   transition: transform var(--ui-control-quick, 120ms) ease;
 }

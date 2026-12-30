@@ -217,6 +217,8 @@
 
 .shelf-action-icon {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 16px;
   height: 16px;
@@ -224,6 +226,7 @@
 }
 
 .shelf-action-item.danger .shelf-action-icon { color: inherit; }
+.shelf-action-icon > svg,
 .shelf-action-icon .shelf-svg-icon { width: 100%; height: 100%; }
 .shelf-action-label { min-width: 0; overflow-wrap: anywhere; }
 
@@ -411,6 +414,11 @@
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
+}
+
+.shelf-action-head-icon .shelf-svg-icon {
+  width: 20px;
+  height: 20px;
 }
 
 .shelf-action-head-text {

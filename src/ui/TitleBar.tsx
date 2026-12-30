@@ -522,7 +522,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-label={t("byokAi.toolbar.title")}
                   aria-expanded={byokAiOpen}
                 >
-                  <SparklesIcon size={14} />
+                  <SparklesIcon size={15} />
                 </button>
               )}
 
@@ -550,7 +550,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-label={t("titlebar.search")}
                   aria-expanded={searchOpen}
                 >
-                  <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="9" cy="9" r="5.5" />
                     <path d="M13.2 13.2L17.5 17.5" />
                   </svg>
@@ -579,11 +579,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-label={isFullscreen ? t("titlebar.fullscreen.exit") : t("titlebar.fullscreen.enter")}
                 >
                   {isFullscreen ? (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M4 14h6v6m10-10h-6V4m0 6l7-7M3 21l7-7" />
                     </svg>
                   ) : (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M15 3h6v6m-6 5l6 6M9 21H3v-6m0 0l6-6" />
                     </svg>
                   )}
@@ -600,7 +600,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-label={zenMode ? t("titlebar.zen.pin") : t("titlebar.zen.autoHide")}
                   aria-pressed={!zenMode}
                 >
-                  <PinIcon size={14} pinned={!zenMode} />
+                  <PinIcon size={15} pinned={!zenMode} />
                 </button>
               )}
 
@@ -615,7 +615,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-expanded={readingSettingsOpen}
                   aria-haspopup="dialog"
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="3" />
                     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
                   </svg>
@@ -632,7 +632,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   aria-label={t("titlebar.diagnostics")}
                   aria-expanded={logOpen}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="10" />
                     <line x1="12" y1="8" x2="12" y2="12" />
                     <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -764,7 +764,7 @@ function TitleBarBookmarkButton({
         : resolvedBookmarked ? t("titlebar.bookmark.remove") : t("titlebar.bookmark.add")}
       aria-expanded={bookmarkSpread ? bookmarkPagesOpen === true : undefined}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill={resolvedBookmarked ? "#f43f5e" : "none"} stroke={resolvedBookmarked ? "#f43f5e" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill={resolvedBookmarked ? "#f43f5e" : "none"} stroke={resolvedBookmarked ? "#f43f5e" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
       </svg>
     </button>

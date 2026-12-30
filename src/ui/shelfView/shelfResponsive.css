@@ -217,7 +217,7 @@
 }
 
 .app[data-mobile-chrome="true"][data-layout="compact"] .shelf-import-menu {
-  width: min(300px, calc(100vw - 24px));
+  width: min(320px, calc(100vw - 24px));
 }
 
 /* 手机顶栏原地滑出搜索行 */
@@ -706,7 +706,7 @@
 }
 
 .app[data-touch-ui="true"] .shelf-more-reading-item { min-height: 52px; }
-.app[data-touch-ui="true"] .shelf-import-menu-item { min-height: 56px; }
+.app[data-touch-ui="true"] :is(.shelf-import-menu-item, .shelf-import-menu-check) { min-height: 56px; }
 .app[data-touch-ui="true"] .shelf-resume-mini-cover { width: 34px; height: 48px; }
 .app[data-touch-ui="true"] .shelf-resume-compact-title { font-size: var(--fs-emph); }
 .app[data-touch-ui="true"] .shelf-tab-pick { min-height: 52px; margin: 8px 16px 0; }
