@@ -54,6 +54,33 @@ export interface DarkThemeContrastOptions {
 export const DARK_THEME_FOREGROUND = { r: 212, g: 212, b: 212, a: 1 } as const;
 export const DARK_THEME_CANDIDATE = "#1a1a1a";
 export const DARK_THEME_MARKER = "data-reader-dark-contrast";
+/** Attribute placed on the contrast host while progressive rAF slices are running so snapshot observers batch invalidation. */
+export const DARK_THEME_CONTRAST_BATCHING_ATTR = "data-contrast-batching";
+
+function resolveContrastBatchHost(doc: Document): Element | null {
+  return doc.getElementById?.("epub-viewer") ?? doc.body ?? doc.documentElement ?? null;
+}
+
+function createContrastBatchGuard(doc: Document): { set(active: boolean): void } {
+  const host = resolveContrastBatchHost(doc);
+  let marked = false;
+  return {
+    set(active: boolean) {
+      if (!host) return;
+      if (active && !marked) {
+        if (typeof host.setAttribute === "function") {
+          host.setAttribute(DARK_THEME_CONTRAST_BATCHING_ATTR, "1");
+          marked = true;
+        }
+      } else if (!active && marked) {
+        if (typeof host.removeAttribute === "function") {
+          host.removeAttribute(DARK_THEME_CONTRAST_BATCHING_ATTR);
+        }
+        marked = false;
+      }
+    },
+  };
+}
 
 interface Rgba {
   r: number;
@@ -868,11 +895,16 @@ function applyProgressiveFullWalk(
 
   let cancelled = false;
   let rafId: number | null = null;
+  const batchGuard = createContrastBatchGuard(doc);
+  batchGuard.set(true);
   const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
   const runSlice = (): void => {
     rafId = null;
-    if (cancelled || !doc.body?.isConnected) return;
+    if (cancelled || !doc.body?.isConnected) {
+      batchGuard.set(false);
+      return;
+    }
     const deadline = nowMs() + PROGRESSIVE_SLICE_BUDGET_MS;
     const sliceRepairs: PendingRepair[] = [];
     let processed = 0;
@@ -909,6 +941,8 @@ function applyProgressiveFullWalk(
     commitPendingRepairs(sliceRepairs, adapter, options.records);
     if (!cancelled && deferredStack.length > 0 && doc.body?.isConnected) {
       rafId = win!.requestAnimationFrame(runSlice);
+    } else {
+      batchGuard.set(false);
     }
   };
 
@@ -922,6 +956,7 @@ function applyProgressiveFullWalk(
         win.cancelAnimationFrame(rafId);
         rafId = null;
       }
+      batchGuard.set(false);
     },
   };
 }
@@ -1168,11 +1203,16 @@ function applyNarrowedRealDomContrast(
   let cancelled = false;
   let rafId: number | null = null;
   let cursor = 0;
+  const batchGuard = createContrastBatchGuard(doc);
+  batchGuard.set(true);
   const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
   const runSlice = (): void => {
     rafId = null;
-    if (cancelled || !doc.body?.isConnected) return;
+    if (cancelled || !doc.body?.isConnected) {
+      batchGuard.set(false);
+      return;
+    }
     const deadline = nowMs() + PROGRESSIVE_SLICE_BUDGET_MS;
     const sliceRepairs: PendingRepair[] = [];
     let processed = 0;
@@ -1185,6 +1225,8 @@ function applyNarrowedRealDomContrast(
     commitPendingRepairs(sliceRepairs, adapter, options.records);
     if (!cancelled && cursor < deferredQueue.length && doc.body?.isConnected) {
       rafId = win!.requestAnimationFrame(runSlice);
+    } else {
+      batchGuard.set(false);
     }
   };
 
@@ -1198,6 +1240,7 @@ function applyNarrowedRealDomContrast(
         win.cancelAnimationFrame(rafId);
         rafId = null;
       }
+      batchGuard.set(false);
     },
   };
 }

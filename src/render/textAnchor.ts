@@ -37,6 +37,8 @@ export interface TextSelectionPayload extends TextRangeAnchorData {
   originalSelectedText?: string;
   rubyQuote?: RubyQuote;
   rect: { left: number; top: number; right: number; bottom: number };
+  /** Tight union bounding box across all visible clipped rects of the selection. */
+  bounds?: { left: number; top: number; right: number; bottom: number };
 }
 
 export interface TextNodePosition {
@@ -263,9 +265,27 @@ export class VisibleTextIndex {
     return null;
   }
 
+  private findNodeForOffset(offset: number): IndexedTextNode | undefined {
+    const nodes = this.nodes;
+    let lo = 0;
+    let hi = nodes.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const candidate = nodes[mid];
+      if (offset < candidate.start) {
+        hi = mid - 1;
+      } else if (offset >= candidate.end) {
+        lo = mid + 1;
+      } else {
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
   positionForOffset(offset: number, bias: "start" | "end" = "start"): TextNodePosition | null {
     if (!validOffset(offset) || offset > this.totalChars || this.nodes.length === 0) return null;
-    const item = this.nodes.find((candidate) => offset >= candidate.start && offset < candidate.end)
+    const item = this.findNodeForOffset(offset)
       ?? (offset === this.totalChars ? this.nodes.at(-1) : undefined);
     if (!item) return null;
     const local = offset - item.start;
@@ -343,9 +363,9 @@ export class VisibleTextIndex {
     ) {
       return null;
     }
-    const startItem = this.nodes.find((item) => start >= item.start && start < item.end);
+    const startItem = this.findNodeForOffset(start);
     const endProbe = end - 1;
-    const endItem = this.nodes.find((item) => endProbe >= item.start && endProbe < item.end);
+    const endItem = this.findNodeForOffset(endProbe);
     if (!startItem || !endItem) return null;
     const startNodeIndex = this.sourceTextNodes.indexOf(startItem.node);
     const endNodeIndex = this.sourceTextNodes.indexOf(endItem.node);
@@ -484,20 +504,30 @@ export function resolveTextRangeOffsets(
 
 export const MAX_SELECTION_CODE_POINTS = 4096;
 
+type SelectionRect = { left: number; top: number; right: number; bottom: number };
+
 function rangeRect(
   range: Range,
   doc?: Document,
   viewer?: HTMLElement,
-): { left: number; top: number; right: number; bottom: number } | null {
-  const rects = Array.from(range.getClientRects?.() ?? []).filter((r) =>
+): { rect: SelectionRect; bounds: SelectionRect } | null {
+  const rawRects = Array.from(range.getClientRects?.() ?? []).filter((r) =>
     [r.left, r.top, r.right, r.bottom].every(Number.isFinite)
   );
+  const nonEmpty = rawRects.filter((r) => r.right > r.left && r.bottom > r.top);
+  const rects = nonEmpty.length > 0 ? nonEmpty : rawRects;
   const fallback = rects.length > 0 ? null : range.getBoundingClientRect?.();
-  const all = rects.length > 0 ? rects : fallback ? [fallback] : [];
+  const all = rects.length > 0
+    ? rects
+    : fallback && [fallback.left, fallback.top, fallback.right, fallback.bottom].every(Number.isFinite)
+      ? [fallback]
+      : [];
   if (!all.length) return null;
-  // Range client rects follow document order. Anchor the context menu to the
-  // final visible fragment in the current page viewport (clipped by the iframe
-  // window when TransformPageMotion expands `viewer` across multiple screens).
+  // Range client rects follow document order. Keep `rect` on the terminal
+  // visible fragment in the current page viewport (clipped by the iframe window
+  // when TransformPageMotion expands `viewer` across multiple screens), and
+  // expose `bounds` as the tight union across all visible clipped rects so the
+  // selection menu avoids overlapping earlier lines and touch handles.
   const vr = viewer?.getBoundingClientRect?.();
   const winW = doc?.documentElement?.clientWidth || doc?.defaultView?.innerWidth || 0;
   const winH = doc?.documentElement?.clientHeight || doc?.defaultView?.innerHeight || 0;
@@ -508,8 +538,40 @@ function rangeRect(
   const visible = right > left && bottom > top
     ? all.filter((r) => r.right > left + 0.5 && r.left < right - 0.5 && r.bottom > top + 0.5 && r.top < bottom - 0.5)
     : [];
-  const terminal = (visible.length > 0 ? visible : all).at(-1)!;
-  return { left: terminal.left, top: terminal.top, right: terminal.right, bottom: terminal.bottom };
+  const active = visible.length > 0 ? visible : all;
+  const terminal = active.at(-1)!;
+  const rect: SelectionRect = {
+    left: terminal.left,
+    top: terminal.top,
+    right: terminal.right,
+    bottom: terminal.bottom,
+  };
+  const clipToViewport = visible.length > 0;
+  const clip = (r: { left: number; top: number; right: number; bottom: number }): SelectionRect =>
+    clipToViewport
+      ? {
+          left: Math.max(left, r.left),
+          top: Math.max(top, r.top),
+          right: Math.min(right, r.right),
+          bottom: Math.min(bottom, r.bottom),
+        }
+      : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  const first = clip(active[0]);
+  let bLeft = first.left;
+  let bTop = first.top;
+  let bRight = first.right;
+  let bBottom = first.bottom;
+  for (let i = 1; i < active.length; i++) {
+    const c = clip(active[i]);
+    if (c.left < bLeft) bLeft = c.left;
+    if (c.top < bTop) bTop = c.top;
+    if (c.right > bRight) bRight = c.right;
+    if (c.bottom > bBottom) bBottom = c.bottom;
+  }
+  return {
+    rect,
+    bounds: { left: bLeft, top: bTop, right: bRight, bottom: bBottom },
+  };
 }
 
 /** Capture a valid current-document selection as a stable normalized range. */
@@ -547,8 +609,8 @@ export function captureTextSelection(
     codePointLength(selectedText) > MAX_SELECTION_CODE_POINTS ||
     codePointLength(normalizeAnchorText(selectedText)) > MAX_SELECTION_CODE_POINTS
   ) return null;
-  const rect = rangeRect(range, doc, viewer);
-  if (!rect) return null;
+  const geometry = rangeRect(range, doc, viewer);
+  if (!geometry) return null;
   const slices = index.sourceSlicesForOffsets(start, end);
   const rubyQuote = slices ? projectRubyQuote(slices) : undefined;
   return {
@@ -559,7 +621,8 @@ export function captureTextSelection(
     endTextOffset: end,
     startTextSnippet: index.snippetAt(start),
     endTextSnippet: index.snippetBefore(end),
-    rect,
+    rect: geometry.rect,
+    bounds: geometry.bounds,
   };
 }
 

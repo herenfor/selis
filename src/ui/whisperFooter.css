@@ -114,11 +114,13 @@
   pointer-events: auto;
 }
 
-/* 折叠进度轴抽屉：CSS Grid 0fr ↔ 1fr 平滑变形，彻底告别卸载/重挂闪烁 */
+/* 折叠进度轴抽屉：CSS Grid 0fr ↔ 1fr 平滑变形，彻底告别卸载/重挂闪烁；显式 minmax(0, 1fr) 防止长章名历史行撑破窄屏容器 (#84) */
 .whisper-scrubber-shelf {
   display: grid;
   grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
+  min-width: 0;
   opacity: 0;
   pointer-events: none;
   margin-bottom: 0;
@@ -130,6 +132,8 @@
 
 .whisper-scrubber-shelf-inner {
   min-height: 0;
+  min-width: 0;
+  width: 100%;
   overflow: hidden;
 }
 
@@ -177,6 +181,7 @@
   gap: 3px;
   flex: none;
   min-width: 0;
+  box-sizing: border-box;
   height: 26px;
   padding: 0 9px;
   border: 0;
@@ -195,6 +200,10 @@
     background-color var(--ui-control-quick) var(--ui-ease),
     color var(--ui-control-quick) var(--ui-ease),
     transform 110ms ease;
+}
+
+.whisper-island-nav-btn svg {
+  flex: 0 0 auto;
 }
 
 .whisper-island-nav-btn.is-back {
@@ -228,19 +237,12 @@
   outline-offset: -2px;
 }
 
-.whisper-island-sep {
-  flex: none;
-  width: 1px;
-  height: 16px;
-  background: color-mix(in srgb, var(--fg) 14%, transparent);
-}
-
 /* 手机端常驻原地旋转展开/收起按钮（^ ↔ v 平滑 180° 旋转） */
 .whisper-island-toggle-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
+  flex: 0 0 auto;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -276,35 +278,43 @@
   transform: rotate(0deg);
 }
 
-/* 微进度条：收起态提示当前进度，展开后平滑收缩淡出让位给上方完整进度轴 */
-.whisper-island-micro-track {
+/* 手机端收起态全宽 3px 只读视觉进度条（防误触）：贴底居中内缩以贴合胶囊圆角，展开后平滑收起让位给上方交互滑块 (#84) */
+.whisper-island-readonly-bar {
   position: relative;
-  flex: none;
-  width: 28px;
-  height: 4px;
+  width: calc(100% - 16px);
+  height: 3px;
+  margin: 2px auto 0;
   border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--fg) 16%, transparent);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
   overflow: hidden;
   opacity: 1;
+  pointer-events: none;
+  flex: 0 0 auto;
   transition:
-    width 240ms var(--ease-emphasized),
+    height 240ms var(--ease-emphasized),
     opacity 180ms ease,
-    margin-right 240ms var(--ease-emphasized);
+    margin 240ms var(--ease-emphasized);
 }
 
-.whisper-footer.is-island-expanded .whisper-island-micro-track {
-  width: 0;
-  opacity: 0;
-  margin-right: -6px;
-}
-
-.whisper-island-micro-fill {
+.whisper-island-readonly-fill {
   position: absolute;
   inset: 0;
   width: 100%;
+  height: 100%;
   border-radius: var(--r-full);
   background: var(--accent);
   transform-origin: left center;
+  transition: transform 140ms ease-out;
+}
+
+.whisper-island-readonly-bar.is-rtl .whisper-island-readonly-fill {
+  transform-origin: right center;
+}
+
+.whisper-footer.is-island-expanded .whisper-island-readonly-bar {
+  height: 0;
+  opacity: 0;
+  margin: 0;
 }
 
 .whisper-island-progress-text {
@@ -554,30 +564,28 @@
   box-shadow: none;
 }
 
-/* 手机端单一玻璃灵动岛本体：收起为 38px 紧凑胶囊，展开原地变形为圆角卡片，始终只有一个悬浮表面 */
+/* 手机端单一玻璃灵动岛本体：收起为紧凑胶囊（含底部 3px 只读进度条），展开原地变形为圆角卡片，始终只有一个悬浮表面 */
 .whisper-footer.is-mobile .whisper-island-surface {
   width: auto;
-  max-width: calc(100vw - 24px);
-  padding: 4px 6px 4px 10px;
+  max-width: calc(100vw - 16px);
+  padding: 4px 8px 4px;
   border-radius: var(--r-full);
   border-color: color-mix(in srgb, var(--panel-border) 58%, transparent);
   background: color-mix(in srgb, var(--panel-bg, var(--bg)) 93%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 6px 22px color-mix(in srgb, var(--fg) 12%, transparent);
+  overflow: hidden;
   pointer-events: auto;
 }
 
-.whisper-footer.is-mobile .whisper-island-surface.has-nav {
-  padding-left: 5px;
-}
-
 .whisper-footer.is-mobile.is-island-expanded .whisper-island-surface {
-  width: calc(100vw - 24px);
-  max-width: calc(100vw - 24px);
+  width: calc(100vw - 16px);
+  max-width: calc(100vw - 16px);
   padding: 8px 10px 6px;
   border-radius: var(--r-xl);
   box-shadow: 0 10px 28px color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: visible;
 }
 
 .whisper-footer.is-mobile {
@@ -626,26 +634,46 @@
   transform: none;
 }
 
+/* 手机端展开态专属跳转历史行：双芯片各自优雅截断于 50% 内，单芯片可用满行宽 (#84) */
+.whisper-island-history-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 2px 2px 4px;
+}
+
 .whisper-footer.is-mobile .whisper-island-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 30px;
   width: 100%;
   min-width: 0;
+  overflow: hidden;
+}
+
+.whisper-footer.is-mobile .whisper-island-bar > :not(.whisper-island-progress-btn) {
+  flex: 0 0 auto;
 }
 
 .whisper-footer.is-mobile .whisper-island-progress-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   min-height: 30px;
-  padding: 2px 6px;
+  padding: 2px 4px;
   border-radius: var(--r-full);
   color: var(--fg);
   font-size: var(--fs-caption);
@@ -653,17 +681,42 @@
   opacity: 0.88;
 }
 
-.whisper-footer.is-mobile .whisper-island-nav-btn {
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-history-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   height: 28px;
   padding: 0 10px;
 }
 
-.whisper-footer.is-mobile .whisper-island-nav-btn.is-back {
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-history-chip:not(:only-child) {
+  max-width: calc(50% - 4px);
+}
+
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-history-chip.is-back {
   padding-left: 7px;
 }
 
-.whisper-footer.is-mobile .whisper-island-nav-btn.is-forward {
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-history-chip.is-forward {
+  margin-left: auto;
   padding-right: 7px;
+}
+
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-history-chip .whisper-island-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.whisper-footer.is-mobile .whisper-island-nav-btn.is-compact-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  flex: 0 0 auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -671,7 +724,8 @@
   .whisper-scrubber-shelf,
   .whisper-scrubber-wrap,
   .whisper-island-toggle-chevron,
-  .whisper-island-micro-track,
+  .whisper-island-readonly-bar,
+  .whisper-island-readonly-fill,
   .whisper-island-nav-btn {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
@@ -733,10 +787,6 @@
 }
 
 /* 状态行附件（Android 电量）：文字先省略收缩，附件保持固定宽度不挤出状态行。 */
-.whisper-footer.is-mobile .whisper-meta-line {
-  gap: 8px;
-}
-
 .whisper-footer.is-mobile .whisper-meta-line .battery-indicator {
   flex: 0 0 auto;
   height: auto;
@@ -745,7 +795,7 @@
   opacity: 0.75;
 }
 
-.whisper-footer.is-mobile .whisper-calm-text {
+.whisper-footer.is-mobile .whisper-calm-text:not(.whisper-island-progress-btn) {
   min-width: 0;
   max-width: 100%;
   font-size: var(--fs-caption);

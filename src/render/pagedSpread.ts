@@ -47,6 +47,224 @@ export function createSpreadGeometry(
   return { viewportWidth, columns, gap, columnWidth, columnStep, spreadStep: columns * columnStep };
 }
 
+export interface HorizontalColumnCalibrationInput {
+  readonly geometry: SpreadGeometry;
+  readonly fragments: readonly Readonly<{ left: number; right: number }>[];
+  readonly scrollWidth: number;
+  readonly paddingLeft: number;
+  readonly paddingRight: number;
+  readonly minColumns?: number;
+}
+
+/**
+ * Calibrate horizontal CSS multicol columnStep against Blink/WebKit's actual
+ * rendered column positions. Under fractional DPR quantization (e.g. dpr=2.75,
+ * ~0.36px/col), 100+ column chapters accumulate 35–45px horizontal drift if
+ * scroll offsets keep using the nominal pre-layout columnStep.
+ */
+export function calibrateHorizontalColumnGeometry(
+  input: HorizontalColumnCalibrationInput,
+): SpreadGeometry {
+  const { geometry, fragments, scrollWidth, paddingLeft, paddingRight } = input;
+  if (geometry.pageIntervals?.length) return geometry;
+  const nominalStep = geometry.columnStep;
+  if (!Number.isFinite(nominalStep) || nominalStep <= 0 || fragments.length < 2) {
+    return geometry;
+  }
+  const minColumns = Math.max(4, input.minColumns ?? 8);
+  const maxDriftPerCol = Math.max(2.0, nominalStep * 0.02);
+
+  const valid: Array<{ left: number; right: number }> = [];
+  let maxRight = -Infinity;
+  for (let i = 0; i < fragments.length; i++) {
+    const f = fragments[i];
+    if (
+      Number.isFinite(f.left) &&
+      Number.isFinite(f.right) &&
+      f.right > f.left
+    ) {
+      valid.push({ left: f.left, right: f.right });
+      if (f.right > maxRight) maxRight = f.right;
+    }
+  }
+  if (valid.length < 2) return geometry;
+  if (
+    maxRight < (minColumns - 1) * nominalStep - nominalStep * 0.25 &&
+    (!Number.isFinite(scrollWidth) || scrollWidth < minColumns * nominalStep - nominalStep * 0.5)
+  ) {
+    return geometry;
+  }
+
+  // Establish the flush-left column baseline from early columns (0..3), skipping
+  // centered titles on column 0 when a subsequent early column is flush-left.
+  const earlyTol = Math.min(8, Math.max(1, geometry.gap * 0.4));
+  const earlyMinLeft = new Map<number, number>();
+  for (const f of valid) {
+    if (f.left < -earlyTol || f.left >= 4 * nominalStep) continue;
+    const col = Math.max(0, Math.floor((f.left + earlyTol) / nominalStep));
+    if (col > 3) continue;
+    const prev = earlyMinLeft.get(col);
+    if (prev === undefined || f.left < prev) earlyMinLeft.set(col, f.left);
+  }
+  if (earlyMinLeft.size === 0) return geometry;
+
+  let minEarlyDelta = Infinity;
+  for (const [col, left] of earlyMinLeft) {
+    const delta = left - col * nominalStep;
+    if (delta < minEarlyDelta) minEarlyDelta = delta;
+  }
+  let headCol = -1;
+  let headX = 0;
+  for (let col = 0; col <= 3; col++) {
+    const left = earlyMinLeft.get(col);
+    if (left === undefined) continue;
+    if (left - col * nominalStep <= minEarlyDelta + 4) {
+      headCol = col;
+      headX = left;
+      break;
+    }
+  }
+  if (headCol < 0) return geometry;
+
+  const candidates: Array<{ step: number; source: "scrollWidth" | "fragment" }> = [];
+  const addCandidate = (step: number, source: "scrollWidth" | "fragment"): void => {
+    if (!Number.isFinite(step) || step <= 0) return;
+    const diff = Math.abs(step - nominalStep);
+    if (diff <= 0.005 || diff >= maxDriftPerCol) return;
+    if (candidates.some((c) => c.source === source && Math.abs(c.step - step) < 1e-4)) return;
+    candidates.push({ step, source });
+  };
+
+  if (Number.isFinite(scrollWidth) && scrollWidth > nominalStep * (minColumns - 0.5)) {
+    const netWidths = [scrollWidth - paddingLeft - paddingRight + geometry.gap];
+    if (paddingRight > 0.5) {
+      netWidths.push(scrollWidth - paddingLeft + geometry.gap);
+    }
+    for (const net of netWidths) {
+      if (net <= nominalStep * (minColumns - 0.5)) continue;
+      const baseN = Math.round(net / nominalStep);
+      for (const n of [baseN, baseN - 1, baseN + 1]) {
+        if (n >= minColumns) addCandidate(net / n, "scrollWidth");
+      }
+    }
+  }
+
+  // Progressive geometric bootstrap from sampled fragments for direct stride estimation
+  // (also handles chapters where scrollWidth is inflated by an overflowing wide element).
+  const sorted = valid.slice().sort((a, b) => a.left - b.left);
+  let fragStep = nominalStep;
+  for (const frac of [0.25, 0.5, 0.75, 1]) {
+    const targetLeft = headX + (maxRight - headX) * frac;
+    let bestLocalLeft = Infinity;
+    let bestLocalCol = -1;
+    const windowLow = targetLeft - fragStep * 1.2;
+    const windowHigh = targetLeft + fragStep * 0.6;
+    for (const f of sorted) {
+      if (f.left < windowLow || f.left > windowHigh) continue;
+      const c = Math.max(0, Math.floor((f.left + earlyTol) / fragStep));
+      if (c < headCol + 4) continue;
+      const expected = headX + (c - headCol) * fragStep;
+      if (Math.abs(f.left - expected) <= Math.min(fragStep * 0.35, Math.max(12, (c - headCol) * maxDriftPerCol))) {
+        if (f.left < bestLocalLeft) {
+          bestLocalLeft = f.left;
+          bestLocalCol = c;
+        }
+      }
+    }
+    if (bestLocalCol >= headCol + 4 && Number.isFinite(bestLocalLeft)) {
+      const nextStep = (bestLocalLeft - headX) / (bestLocalCol - headCol);
+      if (Math.abs(nextStep - nominalStep) < maxDriftPerCol) {
+        fragStep = nextStep;
+      }
+    }
+  }
+  addCandidate(fragStep, "fragment");
+
+  if (candidates.length === 0) return geometry;
+
+  let chosen: { step: number; source: "scrollWidth" | "fragment"; score: number } | null = null;
+  for (const candidate of candidates) {
+    const step = candidate.step;
+    const colMinLeft = new Map<number, number>();
+    for (const f of valid) {
+      const col = Math.max(0, Math.floor((f.left + earlyTol) / step));
+      const prev = colMinLeft.get(col);
+      if (prev === undefined || f.left < prev) colMinLeft.set(col, f.left);
+    }
+
+    const cols = Array.from(colMinLeft.keys()).sort((a, b) => a - b);
+    const highCols = cols.filter((c) => c >= headCol + minColumns - 1);
+    if (highCols.length === 0) continue;
+
+    // Inspect the last 4 populated high columns so an indented/centered final page
+    // (e.g. "The End") does not mask normal flush-left columns right before it.
+    const tailSlice = highCols.slice(-4);
+    let bestTailCol = -1;
+    let bestTailErr = Infinity;
+    let bestTailNominalErr = 0;
+    for (const col of tailSlice) {
+      const minLeft = colMinLeft.get(col)!;
+      const err = Math.abs(minLeft - (headX + (col - headCol) * step));
+      if (err < bestTailErr) {
+        bestTailErr = err;
+        bestTailCol = col;
+        bestTailNominalErr = Math.abs(minLeft - (headX + (col - headCol) * nominalStep));
+      }
+    }
+    if (bestTailCol < 0) continue;
+    if (bestTailErr > 4.0 || bestTailNominalErr < 0.5 || bestTailErr >= bestTailNominalErr * 0.35) {
+      continue;
+    }
+
+    // Reject candidates that leave any sampled column shifted significantly left of grid
+    // (indentation/centering can shift right, never into the preceding column gutter).
+    let negativeViolation = false;
+    for (const col of cols) {
+      if (col < headCol) continue;
+      const signedErr = colMinLeft.get(col)! - (headX + (col - headCol) * step);
+      if (signedErr < -6.0) {
+        negativeViolation = true;
+        break;
+      }
+    }
+    if (negativeViolation) continue;
+
+    // Midpoint linearity check: prevents trailing indented blocks (e.g. blockquote)
+    // from masquerading as linear per-column drift.
+    const midCols = cols.filter((c) => c >= headCol + 2 && c <= bestTailCol - 2);
+    let midPenalty = 0;
+    if (midCols.length > 0) {
+      let bestMidErr = Infinity;
+      let bestMidNominalErr = Infinity;
+      for (const col of midCols) {
+        const minLeft = colMinLeft.get(col)!;
+        const err = Math.abs(minLeft - (headX + (col - headCol) * step));
+        if (err < bestMidErr) {
+          bestMidErr = err;
+          bestMidNominalErr = Math.abs(minLeft - (headX + (col - headCol) * nominalStep));
+        }
+      }
+      const midLimit = candidate.source === "fragment" ? 2.0 : 4.0;
+      if (bestMidErr > midLimit || bestMidErr > bestMidNominalErr + 1.0) continue;
+      midPenalty = bestMidErr;
+    } else if (candidate.source === "fragment" && highCols.length < 2) {
+      continue;
+    }
+
+    const score = bestTailErr + midPenalty + (candidate.source === "scrollWidth" && bestTailErr <= 1.0 ? -0.5 : 0);
+    if (!chosen || score < chosen.score) {
+      chosen = { step, source: candidate.source, score };
+    }
+  }
+
+  if (!chosen) return geometry;
+  return {
+    ...geometry,
+    columnStep: chosen.step,
+    spreadStep: geometry.columns * chosen.step,
+  };
+}
+
 /** 必须明确控制 count，禁止从 computed column-count:auto 反猜实际栏数。 */
 export function spreadColumnStyles(geometry: SpreadGeometry): Readonly<Record<string, string>> {
   return {

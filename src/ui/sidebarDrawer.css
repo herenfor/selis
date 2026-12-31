@@ -329,6 +329,7 @@
 }
 
 .sidebar-toc-tab {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 0 0 100%;
@@ -372,6 +373,155 @@
   height: auto;
   position: relative;
   overflow-anchor: none;
+  scrollbar-width: none;
+}
+
+.sidebar-pane.sidebar-toc-pane::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Touch + mouse draggable vertical overlay scrollbar for TOC (#84). */
+.sidebar-toc-vscroll-track {
+  position: absolute;
+  top: var(--toc-sb-top, 4px);
+  bottom: 4px;
+  right: 0;
+  width: 16px;
+  z-index: 4;
+  border-radius: var(--r-full);
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+.sidebar-toc-vscroll-track.is-dock-inset {
+  right: 8px;
+}
+
+.sidebar-toc-vscroll-track[data-overflow="true"] {
+  pointer-events: auto;
+}
+
+.sidebar-toc-vscroll-track[data-overflow="true"][data-visible="true"],
+.sidebar-toc-vscroll-track[data-overflow="true"][data-hovered="true"],
+.sidebar-toc-vscroll-track[data-overflow="true"][data-dragging="true"] {
+  opacity: 1;
+}
+
+.sidebar-toc-vscroll-thumb {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  width: 4px;
+  border-radius: var(--r-full);
+  background: var(--scroll-thumb);
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  transition:
+    width var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sidebar-toc-vscroll-track[data-hovered="true"] .sidebar-toc-vscroll-thumb {
+    width: 6px;
+    background: var(--scroll-thumb-hover);
+  }
+}
+
+.sidebar-toc-vscroll-track[data-dragging="true"] .sidebar-toc-vscroll-thumb {
+  width: 6px;
+  cursor: grabbing;
+  background: var(--accent);
+}
+
+.sidebar-toc-vscroll-bubble {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(196px, calc(100vw - 96px));
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--panel-card);
+  border: var(--hairline) solid var(--panel-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  color: var(--fg);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.sidebar-toc-vscroll-track[data-dragging="true"] .sidebar-toc-vscroll-bubble[data-visible="true"] {
+  opacity: 1;
+}
+
+.sidebar-toc-vscroll-bubble-title {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-toc-vscroll-bubble-index {
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.app[data-touch-ui="true"] .sidebar-toc-vscroll-track {
+  width: 36px;
+}
+
+.app[data-touch-ui="true"] .sidebar-toc-vscroll-track.is-dock-inset {
+  right: 14px;
+}
+
+.app[data-touch-ui="true"] .sidebar-toc-vscroll-bubble {
+  right: calc(100% + 4px);
+}
+
+@media (pointer: coarse) {
+  .sidebar-toc-vscroll-track {
+    width: 36px;
+  }
+
+  .sidebar-toc-vscroll-track.is-dock-inset {
+    right: 14px;
+  }
+
+  .sidebar-toc-vscroll-bubble {
+    right: calc(100% + 4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-toc-vscroll-track,
+  .sidebar-toc-vscroll-thumb,
+  .sidebar-toc-vscroll-bubble {
+    transition: none;
+  }
+}
+
+:root[data-motion="reduced"] .sidebar-toc-vscroll-track,
+:root[data-motion="reduced"] .sidebar-toc-vscroll-thumb,
+:root[data-motion="reduced"] .sidebar-toc-vscroll-bubble {
+  transition: none;
 }
 
 .sidebar-empty {

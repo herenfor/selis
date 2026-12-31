@@ -54,6 +54,7 @@ interface PaintContext {
   readonly contentOffsetY: number;
   readonly contentWidth: number;
   readonly contentHeight: number;
+  readonly allowBinarySearch: boolean;
   lastFont: string;
   lastLang: string;
 }
@@ -101,8 +102,10 @@ const SKIP_TAGS = new Set([
 
 const CULL_MARGIN = 8;
 const SUBTREE_CULL_MARGIN = 64;
+const BINARY_SEARCH_CHILD_THRESHOLD = 64;
 
 const FLOW_LEAF_CULL_TAGS = new Set([
+  "A",
   "P",
   "H1",
   "H2",
@@ -1741,32 +1744,242 @@ function hasUnsafeInlinePositionOrTransform(el: Element, htmlEl: HTMLElement): b
   return Boolean(xform && xform !== "none");
 }
 
-function canCullSubtreeBeforeStyle(
+type SubtreeCullResult = "keep" | "cull" | "cull-past";
+
+interface VisibleChildRange {
+  readonly start: number;
+  readonly dir: 1 | -1;
+  readonly visMinX: number;
+  readonly visMaxX: number;
+}
+
+const MONOTONIC_CONTAINER_DISPLAYS = new Set([
+  "",
+  "block",
+  "flow-root",
+  "list-item",
+  "table-row-group",
+  "table-header-group",
+  "table-footer-group",
+]);
+
+function probeChildBox(node: Node, p: PaintContext): BoxRect | "unsafe" | null {
+  if (node.nodeType === 1) {
+    const el = node as Element;
+    const tag = el.tagName?.toUpperCase() ?? "";
+    if (hasTemporaryOverlayMarker(el, tag)) return null;
+    const htmlEl = el as HTMLElement;
+    if (htmlEl.style?.display === "none") return null;
+    if (hasUnsafeInlinePositionOrTransform(el, htmlEl)) return "unsafe";
+    if (typeof el.getBoundingClientRect !== "function") return "unsafe";
+    return toBoxRect(el.getBoundingClientRect());
+  }
+  if (node.nodeType === 3) {
+    const raw = (node as Text).data;
+    if (!raw || /^\s*$/.test(raw)) return null;
+    if (!p.fullRange || typeof p.fullRange.getBoundingClientRect !== "function") return "unsafe";
+    p.fullRange.selectNodeContents(node);
+    return toBoxRect(p.fullRange.getBoundingClientRect());
+  }
+  return null;
+}
+
+function probeNearChild(
+  children: ArrayLike<Node>,
+  center: number,
+  maxRadius: number,
+  p: PaintContext,
+): { index: number; rect: BoxRect } | "unsafe" | null {
+  const len = children.length;
+  for (let delta = 0; delta <= maxRadius; delta++) {
+    const offsets = delta === 0 ? [0] : [delta, -delta];
+    for (const off of offsets) {
+      const idx = center + off;
+      if (idx < 0 || idx >= len) continue;
+      const box = probeChildBox(children[idx], p);
+      if (box === "unsafe") return "unsafe";
+      if (box) return { index: idx, rect: box };
+    }
+  }
+  return null;
+}
+
+function hasOutOfFlowPositionRules(rules: ArrayLike<CSSRule>, visited: Set<CSSStyleSheet>): boolean {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as (CSSRule & {
+      style?: CSSStyleDeclaration;
+      cssRules?: ArrayLike<CSSRule>;
+      styleSheet?: CSSStyleSheet | null;
+    }) | null;
+    if (!rule) continue;
+    if ("styleSheet" in rule || rule.type === 3) {
+      let imported: CSSStyleSheet | null | undefined;
+      try { imported = rule.styleSheet; } catch { return true; }
+      if (!imported) return true;
+      if (!visited.has(imported)) {
+        visited.add(imported);
+        try {
+          if (imported.cssRules && hasOutOfFlowPositionRules(imported.cssRules, visited)) return true;
+        } catch {
+          return true;
+        }
+      }
+      continue;
+    }
+    if (rule.style && typeof rule.style.getPropertyValue === "function") {
+      const pos = rule.style.getPropertyValue("position").trim().toLowerCase();
+      if (pos === "absolute" || pos === "fixed" || pos === "sticky") return true;
+    }
+    if (rule.cssRules && rule.cssRules.length > 0 && hasOutOfFlowPositionRules(rule.cssRules, visited)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function documentAllowsBinarySearchCull(doc: Document, viewer: HTMLElement): boolean {
+  if (typeof viewer.querySelectorAll === "function") {
+    try {
+      const positioned = viewer.querySelectorAll('[style*="position" i]');
+      for (let i = 0; i < positioned.length; i++) {
+        const el = positioned[i];
+        if (hasTemporaryOverlayMarker(el)) continue;
+        if (hasUnsafeInlinePositionOrTransform(el, el as HTMLElement)) return false;
+      }
+    } catch {
+      try {
+        const positioned = viewer.querySelectorAll('[style*="position"]');
+        for (let i = 0; i < positioned.length; i++) {
+          const el = positioned[i];
+          if (hasTemporaryOverlayMarker(el)) continue;
+          if (hasUnsafeInlinePositionOrTransform(el, el as HTMLElement)) return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+  }
+  const sheets = doc.styleSheets;
+  if (sheets) {
+    const visited = new Set<CSSStyleSheet>();
+    for (let i = 0; i < sheets.length; i++) {
+      const sheet = sheets[i];
+      if (!sheet || visited.has(sheet)) continue;
+      visited.add(sheet);
+      const owner = sheet.ownerNode as Element | null;
+      const marker = owner?.getAttribute?.("data-reader");
+      if (marker && marker !== "user-css") continue;
+      try {
+        if (sheet.cssRules && hasOutOfFlowPositionRules(sheet.cssRules, visited)) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function findVisibleChildRange(
+  children: ArrayLike<Node>,
+  parentStyle: ExtendedStyle,
+  p: PaintContext,
+): VisibleChildRange | null {
+  const len = children.length;
+  if (!p.allowBinarySearch || len <= BINARY_SEARCH_CHILD_THRESHOLD) return null;
+  const display = (parentStyle.display ?? "").trim().toLowerCase();
+  if (!MONOTONIC_CONTAINER_DISPLAYS.has(display)) return null;
+
+  const samples: Array<{ index: number; rect: BoxRect }> = [];
+  const sampleCount = 7;
+  for (let k = 0; k < sampleCount; k++) {
+    const idx = Math.floor((k * (len - 1)) / (sampleCount - 1));
+    const probed = probeNearChild(children, idx, 8, p);
+    if (probed === "unsafe") return null;
+    if (!probed) continue;
+    if (samples.length === 0 || samples[samples.length - 1].index !== probed.index) {
+      samples.push(probed);
+    }
+  }
+  if (samples.length < 3) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const spanX = last.rect.left - first.rect.left;
+  if (Math.abs(spanX) <= p.contentWidth * 0.5) return null;
+  const dir: 1 | -1 = spanX > 0 ? 1 : -1;
+
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1].rect;
+    const curr = samples[i].rect;
+    if (dir === 1) {
+      if (curr.left < prev.left - p.contentWidth || curr.right < prev.left - 4) return null;
+    } else {
+      if (curr.right > prev.right + p.contentWidth || curr.left > prev.right + 4) return null;
+    }
+  }
+
+  const visMinX = -p.shiftX - SUBTREE_CULL_MARGIN;
+  const visMaxX = p.contentWidth - p.shiftX + SUBTREE_CULL_MARGIN;
+  const isStrictlyBefore = (rect: BoxRect): boolean =>
+    dir === 1
+      ? Math.max(rect.right, rect.left + p.contentWidth) < visMinX
+      : Math.min(rect.left, rect.right - p.contentWidth) > visMaxX;
+
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const probed = probeNearChild(children, mid, 8, p);
+    if (probed === "unsafe" || probed === null) return null;
+    if (isStrictlyBefore(probed.rect)) {
+      lo = Math.max(mid + 1, probed.index + 1);
+    } else {
+      hi = mid;
+    }
+  }
+
+  return {
+    start: Math.max(0, lo - 4),
+    dir,
+    visMinX,
+    visMaxX,
+  };
+}
+
+function classifySubtreeCullBeforeStyle(
   el: Element,
   htmlEl: HTMLElement,
   tag: string,
   p: PaintContext,
-): boolean {
+  range: VisibleChildRange | null,
+): SubtreeCullResult {
   const isLeafFlow = FLOW_LEAF_CULL_TAGS.has(tag);
-  if (!isLeafFlow && !FLOW_CONTAINER_CULL_TAGS.has(tag)) return false;
-  if (typeof el.getBoundingClientRect !== "function") return false;
-  if (hasUnsafeInlinePositionOrTransform(el, htmlEl)) return false;
+  if (!isLeafFlow && !FLOW_CONTAINER_CULL_TAGS.has(tag)) return "keep";
+  if (typeof el.getBoundingClientRect !== "function") return "keep";
+  if (hasUnsafeInlinePositionOrTransform(el, htmlEl)) return "keep";
 
   const rect = toBoxRect(el.getBoundingClientRect());
-  if (!rect) return false;
+  if (!rect) return "keep";
 
-  if (isLeafFlow) {
-    return !isRectVisible(rect, p.shiftX, p.contentWidth, p.contentHeight, SUBTREE_CULL_MARGIN);
+  const culled = isLeafFlow
+    ? !isRectVisible(rect, p.shiftX, p.contentWidth, p.contentHeight, SUBTREE_CULL_MARGIN)
+    : rect.right + p.shiftX < -SUBTREE_CULL_MARGIN ||
+      rect.left + p.shiftX > p.contentWidth + SUBTREE_CULL_MARGIN;
+  if (!culled) return "keep";
+
+  if (range) {
+    const past = range.dir === 1 ? rect.left > range.visMaxX : rect.right < range.visMinX;
+    if (past) return "cull-past";
   }
-  return (
-    rect.right + p.shiftX < -SUBTREE_CULL_MARGIN ||
-    rect.left + p.shiftX > p.contentWidth + SUBTREE_CULL_MARGIN
-  );
+  return "cull";
 }
 
 function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: string, p: PaintContext): void {
   const children = parent.childNodes;
-  for (let i = 0; i < children.length; i++) {
+  const range = findVisibleChildRange(children, parentStyle, p);
+  const startIndex = range ? range.start : 0;
+  let consecutivePast = 0;
+
+  for (let i = startIndex; i < children.length; i++) {
     const child = children[i];
     if (child.nodeType === 3) {
       if (parentStyle.visibility !== "hidden" && parentStyle.visibility !== "collapse") {
@@ -1781,7 +1994,14 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: stri
     if (hasTemporaryOverlayMarker(el, tag)) continue;
     const htmlEl = el as HTMLElement;
     if (htmlEl.style?.display === "none") continue;
-    if (canCullSubtreeBeforeStyle(el, htmlEl, tag, p)) continue;
+    const cull = classifySubtreeCullBeforeStyle(el, htmlEl, tag, p, range);
+    if (cull === "cull-past") {
+      consecutivePast += 1;
+      if (consecutivePast >= 4) break;
+      continue;
+    }
+    consecutivePast = 0;
+    if (cull === "cull") continue;
 
     const cs = (p.win?.getComputedStyle?.(el) as ExtendedStyle | undefined) ?? parentStyle;
     if (cs.display === "none") continue;
@@ -2103,6 +2323,7 @@ export function rasterizePageToCanvas(
           contentOffsetY,
           contentWidth,
           contentHeight,
+          allowBinarySearch: documentAllowsBinarySearchCull(doc, viewer),
           lastFont: "",
           lastLang: "",
         };

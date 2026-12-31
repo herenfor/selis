@@ -36,7 +36,7 @@ import {
   type RestoreReportTicket,
 } from "../render/paginator";
 import type { ResourceServer } from "../render/resources";
-import { chapterPaginatorDefaults, iframeRectToHost } from "./chapterPaginatorConfig";
+import { chapterPaginatorDefaults, iframeRectToHost, mapSelectionPayloadToHost } from "./chapterPaginatorConfig";
 import type { ReaderSettings } from "../render/settings";
 import { textProjectionVersion, type CompiledTextProjection } from "../render/textProjection/compile";
 import {
@@ -592,10 +592,9 @@ export const ContinuousReaderView = forwardRef<ReaderHandle, ContinuousReaderVie
       onFootnoteClose: () => closeFootnoteFor(getPaginator()),
       onSelectionContextMenu: (payload) => {
         // The selection menu is viewport-fixed; footnotes are reader-relative.
-        propsRef.current.onSelectionContextMenu?.(payload && {
-          ...payload,
-          rect: iframeRectToHost(payload.rect, iframe),
-        });
+        propsRef.current.onSelectionContextMenu?.(
+          payload ? mapSelectionPayloadToHost(payload, iframe) : null,
+        );
       },
       onImageActivation: (image) => propsRef.current.onImageActivation?.(image),
       onPreciseNavigationStatus: (status) => propsRef.current.onPreciseNavigationStatus?.(status),

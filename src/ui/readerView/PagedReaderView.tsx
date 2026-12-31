@@ -922,23 +922,17 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
   const overlayStandby = !book.fixedLayout && !props.leafSlot && isOverlayMotion(turnMode);
 
   return (
-    <>
-      {overlayInputActive && (
-        <style data-reader="overlay-input-gate">
-          {`.reader[data-overlay-input="true"] iframe { pointer-events: none !important; }`}
-        </style>
-      )}
-      <div
-        ref={readerContainerRef}
-        className="reader"
-        data-overlay-input={overlayInputActive ? "true" : undefined}
-        onWheel={turns.handleHostWheel}
-        style={
-          book.fixedLayout && vp
-            ? { display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }
-            : undefined
-        }
-      >
+    <div
+      ref={readerContainerRef}
+      className="reader"
+      data-overlay-input={overlayInputActive ? "true" : undefined}
+      onWheel={turns.handleHostWheel}
+      style={
+        book.fixedLayout && vp
+          ? { display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }
+          : undefined
+      }
+    >
         <div className={book.fixedLayout ? "reader-fixed-frames" : "reader-turn-surface"}>
           {(book.fixedLayout || settings.preloadNextChapter === true || activeFrame === "primary" || retainedOutgoingFrame === "primary" || overlayStandby) && (
             <iframe
@@ -1011,7 +1005,6 @@ export const PagedReaderView = forwardRef<ReaderHandle, ReaderViewProps>(functio
             hint={zone.hint}
           />
         ))}
-      </div>
-    </>
+    </div>
   );
 });

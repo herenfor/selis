@@ -1,53 +1,15 @@
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import {
+  computeScrollbarMetrics,
+  scrollTopForThumbTop,
+  type ScrollbarMetrics,
+} from "../../ui/controls/verticalScrollbarMath";
 import "./shelfVerticalScrollbar.css";
 
+export { computeScrollbarMetrics, scrollTopForThumbTop, type ScrollbarMetrics };
+
 const IDLE_HIDE_MS = 1400;
-const MIN_THUMB_PX = 32;
 const TRACK_TOP_GAP_PX = 6;
-
-export interface ScrollbarMetrics {
-  readonly overflow: boolean;
-  readonly thumbHeight: number;
-  readonly thumbTop: number;
-  readonly maxScroll: number;
-  readonly maxTravel: number;
-  readonly percent: number;
-}
-
-/** Pure geometry calculation for an overlay vertical scrollbar thumb. */
-export function computeScrollbarMetrics(input: {
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-  trackHeight: number;
-  minThumbPx?: number;
-}): ScrollbarMetrics {
-  const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
-  if (maxScroll <= 1 || input.clientHeight <= 0 || input.trackHeight <= 0) {
-    return { overflow: false, thumbHeight: 0, thumbTop: 0, maxScroll: 0, maxTravel: 0, percent: 0 };
-  }
-  const minThumb = Math.min(input.trackHeight, Math.max(16, input.minThumbPx ?? MIN_THUMB_PX));
-  const rawThumb = (input.clientHeight / input.scrollHeight) * input.trackHeight;
-  const thumbHeight = Math.min(input.trackHeight, Math.max(minThumb, Math.round(rawThumb)));
-  const maxTravel = Math.max(0, input.trackHeight - thumbHeight);
-  const ratio = Math.min(1, Math.max(0, input.scrollTop / maxScroll));
-  const thumbTop = Math.round(ratio * maxTravel);
-  return {
-    overflow: true,
-    thumbHeight,
-    thumbTop,
-    maxScroll,
-    maxTravel,
-    percent: Math.round(ratio * 100),
-  };
-}
-
-/** Map a thumb top offset (px inside the track) back to a clamped `scrollTop`. */
-export function scrollTopForThumbTop(thumbTop: number, maxTravel: number, maxScroll: number): number {
-  if (maxTravel <= 0 || maxScroll <= 0) return 0;
-  const clamped = Math.min(maxTravel, Math.max(0, thumbTop));
-  return (clamped / maxTravel) * maxScroll;
-}
 
 export interface ShelfVerticalScrollbarProps {
   readonly containerRef: RefObject<HTMLDivElement | null>;

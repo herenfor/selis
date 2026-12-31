@@ -5,8 +5,9 @@ import { isComposingKey } from "./keyboard";
 import { navigateByArrow } from "./controls/arrowNavigation";
 import type { TocNode } from "../core/types";
 import { sortNotesNewestFirst, TOC_EXPAND_ALL_LIMIT, type NoteViewModel } from "./sidebarModel";
-import { activeTocEntries, activeTocEntry, indexToc, visibleTocRows, type IndexedTocNode } from "./sidebarToc";
+import { activeTocEntries, activeTocEntry, indexToc, tocOffsets, visibleTocRows, type IndexedTocNode, type TocRow } from "./sidebarToc";
 import { SidebarTocList, type TocLocateRequest } from "./SidebarTocList";
+import { SidebarTocScrollbar, findTocRowIndexAtOffset } from "./SidebarTocScrollbar";
 import type { Bookmark } from "./shelf";
 import { ArrowLeftIcon, CloseIcon, LocateIcon, PinIcon, TrashIcon } from "./readerIcons";
 import "./sidebarDrawer.css";
@@ -100,6 +101,7 @@ export interface SidebarDrawerProps {
 const NO_PENDING_DELETES: ReadonlyMap<string, number> = new Map();
 const NO_DELETED_NOTES: readonly NoteViewModel[] = [];
 const NO_HREFS: readonly string[] = [];
+const DEFAULT_TOC_ROW_HEIGHTS: readonly number[] = [32, 32, 32, 32];
 const selectSidebarActiveHref = (s: ReadingProgressSnapshot): string | undefined => s.activeHref;
 const selectSidebarActiveHrefs = (s: ReadingProgressSnapshot): readonly string[] => s.activeHrefs;
 
@@ -342,6 +344,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const viewportRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const paneRefs = useRef<Partial<Record<SidebarTab, HTMLDivElement>>>({});
+  const tocPaneRef = useRef<HTMLDivElement | null>(null);
   const [bookmarksPaneEl, setBookmarksPaneEl] = useState<HTMLDivElement | null>(null);
   const [notesPaneEl, setNotesPaneEl] = useState<HTMLDivElement | null>(null);
   const motionRef = useRef<SidebarSwipeMotion>();
@@ -505,6 +508,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const paneProps = (tab: SidebarTab) => ({
     ref: (pane: HTMLDivElement | null) => {
       if (pane) paneRefs.current[tab] = pane;
+      if (tab === "toc") tocPaneRef.current = pane;
       if (tab === "bookmarks") setBookmarksPaneEl((prev) => (prev === pane ? prev : pane));
       if (tab === "notes") setNotesPaneEl((prev) => (prev === pane ? prev : pane));
     },
@@ -537,6 +541,39 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   }
 
   const tocRows = useMemo(() => visibleTocRows(tocIndex, tocExpanded, tocFilter), [tocIndex, tocExpanded, tocFilter]);
+  const tocOffsetsCacheRef = useRef<{
+    rows: readonly TocRow[];
+    heights: readonly number[];
+    offsets: number[];
+  } | null>(null);
+  const resolveTocScrubLabel = useCallback((scrollTop: number) => {
+    const count = tocRows.length;
+    if (count === 0) return null;
+    const heights = memory.tocRowHeights ?? DEFAULT_TOC_ROW_HEIGHTS;
+    let cache = tocOffsetsCacheRef.current;
+    if (!cache || cache.rows !== tocRows || cache.heights !== heights) {
+      cache = { rows: tocRows, heights, offsets: tocOffsets(tocRows, heights) };
+      tocOffsetsCacheRef.current = cache;
+    }
+    const offsets = cache.offsets;
+    const totalHeight = offsets[count] ?? 0;
+    const pane = tocPaneRef.current;
+    let sampleY: number;
+    if (pane && pane.scrollHeight > pane.clientHeight) {
+      const maxScroll = pane.scrollHeight - pane.clientHeight;
+      const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
+      sampleY = ratio * Math.max(0, totalHeight - 1);
+    } else {
+      sampleY = Math.min(Math.max(0, totalHeight - 1), Math.max(0, scrollTop));
+    }
+    const index = findTocRowIndexAtOffset(offsets, sampleY);
+    if (index < 0 || index >= count) return null;
+    const title = tocRows[index].entry.node.label || t("sidebar.toc.untitled");
+    return {
+      title,
+      indexText: `${index + 1} / ${count}`,
+    };
+  }, [memory, tocRows, t]);
   const sortedNotes = useMemo(() => sortNotesNewestFirst(notes), [notes]);
   const shownNoteCount = notes.reduce((count, note) => count + (pendingDeleteNotes.has(note.id) ? 0 : 1), 0);
   // 最近删除列表：离开笔记页签或列表清空后回到笔记。
@@ -710,6 +747,15 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                   )
                 )}
               </div>
+              {mountedTabs.has("toc") && tocRows.length > 0 && (
+                <SidebarTocScrollbar
+                  containerRef={tocPaneRef}
+                  live={tocLive}
+                  dockInset={mode === "docked" && side === "left" && resizable}
+                  layoutKey={`${tocRows.length}|${tocFilter}|${mode}|${side}|${resizable ? "1" : "0"}`}
+                  resolveLabel={resolveTocScrubLabel}
+                />
+              )}
             </div>
 
 

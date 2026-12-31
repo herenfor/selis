@@ -49,6 +49,14 @@ export function mapSelectionPayloadToHost(
       right: payload.rect.right + dx,
       bottom: payload.rect.bottom + dy,
     },
+    ...(payload.bounds && {
+      bounds: {
+        left: payload.bounds.left + dx,
+        top: payload.bounds.top + dy,
+        right: payload.bounds.right + dx,
+        bottom: payload.bounds.bottom + dy,
+      },
+    }),
     ...(visual && {
       crossPageVisual: {
         rects: visual.rects.map((r) => ({

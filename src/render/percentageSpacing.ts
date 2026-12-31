@@ -46,34 +46,57 @@ function restorePercentageSpacingFixes(fixes: PercentageSpacingFix[]): void {
 
 type PercentageProjector = (value: string, containingWidth: number, measure: number) => string | null;
 
-function applyPercentageSpacing(
+interface PendingPercentageSpacingWrite {
+  readonly el: HTMLElement;
+  readonly property: string;
+  readonly projected: string;
+}
+
+function collectPercentageSpacingWrites(
   win: Window,
-  fixes: PercentageSpacingFix[],
+  pending: PendingPercentageSpacingWrite[],
   el: HTMLElement,
-  properties: string[],
+  cs: CSSStyleDeclaration,
+  properties: readonly string[],
   containingWidth: number,
   measure: number,
   projector: PercentageProjector,
 ): void {
-  const cs = win.getComputedStyle(el);
   if (cs.writingMode !== "horizontal-tb" || !/^(static|relative)$/u.test(cs.position) || cs.float !== "none") return;
   let map: { get(property: string): { toString(): string } | undefined } | undefined;
   try { map = (el as HTMLElement & { computedStyleMap?(): typeof map }).computedStyleMap?.(); } catch { return; }
   if (!map) return; // An unreadable cascade must not be guessed from matched rules.
   const css = (win as Window & { CSS?: { supports(property: string, value: string): boolean } }).CSS;
   for (const property of properties) {
-    const value = projector(map.get(property)?.toString() ?? "", containingWidth, measure);
-    if (value === null || !css?.supports(property, value)) continue;
-    fixes.push({ el, property, value: el.style.getPropertyValue(property), priority: el.style.getPropertyPriority(property) });
-    el.style.setProperty(property, value, "important");
+    const projected = projector(map.get(property)?.toString() ?? "", containingWidth, measure);
+    if (projected === null || !css?.supports(property, projected)) continue;
+    pending.push({ el, property, projected });
+  }
+}
+
+function flushPercentageSpacingWrites(
+  pending: readonly PendingPercentageSpacingWrite[],
+  fixes: PercentageSpacingFix[],
+): void {
+  for (let i = 0; i < pending.length; i++) {
+    const { el, property, projected } = pending[i];
+    fixes.push({
+      el,
+      property,
+      value: el.style.getPropertyValue(property),
+      priority: el.style.getPropertyPriority(property),
+    });
+    el.style.setProperty(property, projected, "important");
   }
 }
 
 function allChildrenAreFullpage(viewer: HTMLElement): boolean {
-  return (
-    viewer.children.length > 0 &&
-    Array.from(viewer.children).every((el) => el.matches(FULLPAGE_SELECTOR))
-  );
+  const children = viewer.children;
+  if (children.length === 0) return false;
+  for (let i = 0; i < children.length; i++) {
+    if (!children[i].matches(FULLPAGE_SELECTOR)) return false;
+  }
+  return true;
 }
 
 /**
@@ -87,8 +110,30 @@ export function applyReaderRootPercentageSpacing(doc: Document, viewer: HTMLElem
   if (!Number.isFinite(measure) || measure <= 0) return () => {};
   const rootWidth = doc.documentElement.clientWidth;
   const padding = ["padding-top", "padding-bottom", "padding-left", "padding-right"];
-  applyPercentageSpacing(win, fixes, doc.documentElement, padding, rootWidth, measure, projectPercentageSpacing);
-  applyPercentageSpacing(win, fixes, doc.body, padding, rootWidth, measure, projectPercentageSpacing);
+  // Phase 1: Pure READ (no inline writes between root and body reads).
+  const pending: PendingPercentageSpacingWrite[] = [];
+  collectPercentageSpacingWrites(
+    win,
+    pending,
+    doc.documentElement,
+    win.getComputedStyle(doc.documentElement),
+    padding,
+    rootWidth,
+    measure,
+    projectPercentageSpacing,
+  );
+  collectPercentageSpacingWrites(
+    win,
+    pending,
+    doc.body,
+    win.getComputedStyle(doc.body),
+    padding,
+    rootWidth,
+    measure,
+    projectPercentageSpacing,
+  );
+  // Phase 2: Batched WRITE.
+  flushPercentageSpacingWrites(pending, fixes);
   return () => restorePercentageSpacingFixes(fixes);
 }
 
@@ -110,20 +155,28 @@ export function applyReaderBodyPercentageSpacing(
   if (!Number.isFinite(containingWidth) || containingWidth <= 0 || !Number.isFinite(measure) || measure <= 0) {
     return () => {};
   }
-  for (const el of Array.from(viewer.children) as HTMLElement[]) {
+  const properties = ["margin-top", "margin-bottom", "padding-top", "padding-bottom", "padding-left", "padding-right"];
+  // Phase 1: Pure READ across all direct children (zero writes inside loop).
+  const pending: PendingPercentageSpacingWrite[] = [];
+  const children = viewer.children;
+  for (let i = 0; i < children.length; i++) {
+    const el = children[i] as HTMLElement;
     if (!el.classList.contains("reader-top") || el.matches(FULLPAGE_SELECTOR)) continue;
     const cs = win.getComputedStyle(el);
     if (parseFloat(cs.width) > measure + 0.5) continue; // Explicit breakout/full-width layouts.
-    applyPercentageSpacing(
+    collectPercentageSpacingWrites(
       win,
-      fixes,
+      pending,
       el,
-      ["margin-top", "margin-bottom", "padding-top", "padding-bottom", "padding-left", "padding-right"],
+      cs,
+      properties,
       containingWidth,
       measure,
       projectPercentageSpacingToLocalWidth,
     );
   }
+  // Phase 2: Single batched WRITE pass.
+  flushPercentageSpacingWrites(pending, fixes);
   return () => restorePercentageSpacingFixes(fixes);
 }
 

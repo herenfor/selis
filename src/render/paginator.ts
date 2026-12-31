@@ -68,8 +68,10 @@ import { installPagedSwipe } from "./pagedSwipe";
 import type { PagedSwipeHandlers } from "./pagedSwipe";
 import { installPlainTap } from "./plainTap";
 import type { PlainTapInfo, PlainTapPoint } from "./plainTap";
-import { clientXToColumnX, columnForContentPoint, commitSpreadPosition, createSpreadGeometry, createSpreadLayout, bookmarkPageFrames, laneForColumn, occupiedColumns, spreadForColumn, spreadStart, visibleColumnInterval, visibleLeafRange } from "./pagedSpread";
+import { calibrateHorizontalColumnGeometry, clientXToColumnX, columnForContentPoint, commitSpreadPosition, createSpreadGeometry, createSpreadLayout, bookmarkPageFrames, laneForColumn, occupiedColumns, spreadForColumn, spreadStart, visibleColumnInterval, visibleLeafRange } from "./pagedSpread";
 import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout, SpreadLeafSlot } from "./pagedSpread";
+import { DomCloneOverlayDeclinedError } from "./pageOverlay";
+import { hasAuthoredCssProperty } from "./cssRewrite";
 import {
   preparePageBackground, releasePageBackgroundSlot,
   resolveStationarySpreadOrigin,
@@ -87,7 +89,7 @@ import { VerticalPageGaps } from "./vertical/pageGaps";
 import { installChapterMediaPlayback } from "./mediaPlayback";
 import type { ChapterMediaPlayback, MediaPlaybackText } from "./mediaPlayback";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
-import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorFullWidthIntent, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
+import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, HORIZONTAL_SIZING_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, styleHasPercentageHorizontalMargin, hasAuthoredInlineHorizontalMargin, ruleHasHorizontalMargin, ruleHasHorizontalSizing, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
 import type { ReaderEndText, SpreadAreaSnapshot, ChapterState, ChapterMeasurementToken, FootnotePayload, ReaderNoteForPaginator, SelectionContextPayload, ImageActivationPayload, LoadOptions, RestoreReportTicket, RestoreReportResult, WithinChapterNavigationOptions, ReadingAnchor, ExternalScrollAdapter, ReadingAnchorAndContentY, MediaReadingAnchor, MediaAnchorAndContentY, ResolvedContentFraction, PreciseNavigationRequest, SearchHighlightTarget, PendingPreciseNavigation, VisibleSamplePoint, AnchorSampleOptions, VisibleMediaSample, PreciseNavigationStatus, ResolvedAnchorColumn, BookmarkPlacementInput, FragmentNavigation, AuthoredHorizontalMarginResult, AuthoredSizingIntentResult, BoxSizing, PercentageFloatGroupEntry, PercentageFloatGroupRect, ReaderTopUaSymmetricInsetInput, CenteredAuthorMarginInput, ReaderTopFloatContainmentInput, ReaderTopFloatLayoutInput, ReaderTopAutoMarginRestoreInput, AutoMarginFix, ContentFitWrite, ContentFitFix, CenteredTitleCandidate, CenteredTitleFix, ChapterPaginatorOptions } from "./paginator/helpers";
 
 
@@ -222,6 +224,468 @@ export interface ReaderPositionSnapshot {
 function ensurePagedScrollGuard(host: object): PagedScrollGuard {
   const slot = host as { scrollGuardState?: PagedScrollGuard };
   return (slot.scrollGuardState ??= new PagedScrollGuard());
+}
+
+const LEAF_INLINE_TAGS = new Set([
+  "a", "span", "em", "strong", "b", "i", "u", "small", "sup", "sub",
+  "code", "cite", "q", "abbr", "mark", "time", "s", "del", "ins",
+]);
+
+interface CssRuleLikeForScan {
+  readonly type?: number;
+  readonly selectorText?: string;
+  readonly style?: CSSStyleDeclaration;
+  readonly cssRules?: ArrayLike<CSSRule>;
+  readonly styleSheet?: CSSStyleSheet | null;
+  readonly cssText?: string;
+  readonly conditionText?: string;
+  readonly media?: { readonly mediaText?: string };
+}
+
+interface BookMarginRuleIndex {
+  hasPercentageMarginInRules(el: Element): boolean | undefined;
+  hasAuthoredHorizontalMargin(el: HTMLElement): AuthoredHorizontalMarginResult;
+  hasAuthoredSizingIntent(el: HTMLElement): AuthoredSizingIntentResult;
+  hasAuthorFullWidthIntent(el: HTMLElement): boolean;
+}
+
+/**
+ * Walk `doc.styleSheets` ONCE per `applyBookMargins()` call and index only the
+ * selectors declaring horizontal margins, sizing, or full-width intent, turning
+ * O(elements × rules) CSSOM walks into O(rules + elements × matched_subset).
+ */
+function buildBookMarginRuleIndex(doc: Document): BookMarginRuleIndex {
+  const win = doc.defaultView;
+  const pctMarginSelectors: string[] = [];
+  let pctMarginUnknown = false;
+
+  const authoredMarginSelectors: string[] = [];
+  let authoredMarginUnknown = false;
+
+  const authorSizingSelectors: string[] = [];
+  const readerSizingSelectors: string[] = [];
+  let sizingUnknown = false;
+
+  const fullWidthSelectors: string[] = [];
+  let fullWidthUnknown = false;
+
+  const fullWidthCondition = (rule: CSSRule): boolean | undefined => {
+    const conditional = rule as CSSRule & {
+      conditionText?: string;
+      media?: { mediaText?: string };
+    };
+    if (rule.type === 4) {
+      const query = conditional.media?.mediaText;
+      if (!query || !win || typeof win.matchMedia !== "function") return undefined;
+      try {
+        return win.matchMedia(query).matches;
+      } catch {
+        return undefined;
+      }
+    }
+    if (rule.type === 12) {
+      const query = conditional.conditionText;
+      const css = (win as (Window & { CSS?: { supports?: (condition: string) => boolean } }) | null)?.CSS;
+      if (!query || typeof css?.supports !== "function") return undefined;
+      try {
+        return css.supports(query);
+      } catch {
+        return undefined;
+      }
+    }
+    return true;
+  };
+
+  const walkPct = (rules: CSSRuleList): void => {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const styleRule = rule as CSSStyleRule;
+      if (typeof styleRule.selectorText === "string" && styleRule.selectorText && styleRule.style) {
+        if (styleHasPercentageHorizontalMargin(styleRule.style)) {
+          pctMarginSelectors.push(styleRule.selectorText);
+        }
+      }
+      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
+      try {
+        if (nested.cssRules) walkPct(nested.cssRules);
+      } catch {
+        // Matches hasPercentageHorizontalMarginInRules: nested error is non-fatal when outer sheet is readable.
+      }
+    }
+  };
+
+  const walkActive = (rules: CSSRuleList, readerSheet: boolean): void => {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const active = getActiveCssCondition(rule, win);
+      if (active === false) continue;
+      if (active === undefined) {
+        authoredMarginUnknown = true;
+        if (rule.type !== 7) sizingUnknown = true;
+        continue;
+      }
+      if (rule.type === 1) {
+        const styleRule = rule as CSSStyleRule;
+        const selector = styleRule.selectorText ?? "";
+        if (selector && styleRule.style) {
+          if (ruleHasHorizontalMargin(styleRule.style)) {
+            authoredMarginSelectors.push(selector);
+          }
+          if (ruleHasHorizontalSizing(styleRule.style)) {
+            const isDefaultL3MaxWidth =
+              readerSheet &&
+              selector.includes("#epub-viewer") &&
+              selector.includes(".reader-top") &&
+              styleRule.style.getPropertyValue("width").trim() === "" &&
+              styleRule.style.getPropertyValue("min-width").trim() === "" &&
+              styleRule.style.getPropertyValue("max-width").trim() === `${TEXT_MEASURE.maxEm}rem`;
+            if (!isDefaultL3MaxWidth) {
+              if (readerSheet) readerSizingSelectors.push(selector);
+              else authorSizingSelectors.push(selector);
+            }
+          }
+        }
+      }
+      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
+      try {
+        if (nested.cssRules) walkActive(nested.cssRules, readerSheet);
+      } catch {
+        authoredMarginUnknown = true;
+        sizingUnknown = true;
+      }
+    }
+  };
+
+  const walkFullWidth = (rules: CSSRuleList): void => {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const active = fullWidthCondition(rule);
+      if (active === false) continue;
+      if (active === undefined) {
+        fullWidthUnknown = true;
+        continue;
+      }
+      const styleRule = rule as CSSStyleRule;
+      if (typeof styleRule.selectorText === "string" && styleRule.selectorText && styleRule.style) {
+        if (
+          (["width", "max-width", "min-width"] as const).some((property) =>
+            isAuthorFullWidthValue(styleRule.style.getPropertyValue(property), property),
+          )
+        ) {
+          fullWidthSelectors.push(styleRule.selectorText);
+        }
+      }
+      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
+      try {
+        if (nested.cssRules) walkFullWidth(nested.cssRules);
+      } catch {
+        fullWidthUnknown = true;
+      }
+    }
+  };
+
+  for (const sheet of Array.from(doc.styleSheets ?? [])) {
+    const owner = sheet.ownerNode as Element | null;
+    const readerSheet =
+      owner?.hasAttribute?.("data-reader") || owner?.getAttribute?.("data-reader") != null;
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      pctMarginUnknown = true;
+      authoredMarginUnknown = true;
+      sizingUnknown = true;
+      if (!readerSheet) fullWidthUnknown = true;
+      continue;
+    }
+    walkPct(rules);
+    walkActive(rules, readerSheet);
+    if (!readerSheet) walkFullWidth(rules);
+  }
+
+  return {
+    hasPercentageMarginInRules(el: Element): boolean | undefined {
+      for (let i = 0; i < pctMarginSelectors.length; i++) {
+        try {
+          if (el.matches(pctMarginSelectors[i])) return true;
+        } catch {
+          // Complex/pseudo selector mismatch is ignored.
+        }
+      }
+      return pctMarginUnknown ? undefined : false;
+    },
+    hasAuthoredHorizontalMargin(el: HTMLElement): AuthoredHorizontalMarginResult {
+      if (hasAuthoredInlineHorizontalMargin(el)) return true;
+      let unknown = authoredMarginUnknown;
+      for (let i = 0; i < authoredMarginSelectors.length; i++) {
+        try {
+          if (el.matches(authoredMarginSelectors[i])) return true;
+        } catch {
+          unknown = true;
+        }
+      }
+      return unknown ? undefined : false;
+    },
+    hasAuthoredSizingIntent(el: HTMLElement): AuthoredSizingIntentResult {
+      const inlineStyle = el.getAttribute("style") ?? "";
+      if (HORIZONTAL_SIZING_PROPERTIES.some((property) => hasAuthoredCssProperty(inlineStyle, property))) {
+        return true;
+      }
+      if (el.hasAttribute("width")) return true;
+      let unknown = sizingUnknown;
+      for (let i = 0; i < authorSizingSelectors.length; i++) {
+        try {
+          if (el.matches(authorSizingSelectors[i])) return true;
+        } catch {
+          unknown = true;
+        }
+      }
+      for (let i = 0; i < readerSizingSelectors.length; i++) {
+        try {
+          if (el.matches(readerSizingSelectors[i])) unknown = true;
+        } catch {
+          unknown = true;
+        }
+      }
+      return unknown ? undefined : false;
+    },
+    hasAuthorFullWidthIntent(el: HTMLElement): boolean {
+      const inline = el.style;
+      if (
+        (["width", "max-width", "min-width"] as const).some((property) =>
+          isAuthorFullWidthValue(inline.getPropertyValue(property), property),
+        )
+      ) {
+        return true;
+      }
+      for (let i = 0; i < fullWidthSelectors.length; i++) {
+        try {
+          if (el.matches(fullWidthSelectors[i])) return true;
+        } catch {
+          // ignore
+        }
+      }
+      return fullWidthUnknown;
+    },
+  };
+}
+
+function hasUnindexedAuthorStylesheets(doc: Document): boolean {
+  const sheets = doc.styleSheets;
+  if (!sheets) return true;
+  if (sheets.length > 0) return false;
+  if (typeof doc.getElementsByTagName !== "function") return false;
+  return doc.getElementsByTagName("style").length > 0 || doc.getElementsByTagName("link").length > 0;
+}
+
+function scanStylesheetsForRule(
+  doc: Document,
+  predicate: (rule: CssRuleLikeForScan, readerSheet: boolean) => boolean,
+  skipReaderSheets = false,
+): boolean {
+  const sheets = doc.styleSheets;
+  if (!sheets || hasUnindexedAuthorStylesheets(doc)) return true;
+  const visited = new Set<CSSStyleSheet>();
+  const walk = (rules: ArrayLike<CSSRule>, readerSheet: boolean): boolean => {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i] as CssRuleLikeForScan | null;
+      if (!rule) continue;
+      if ("styleSheet" in rule || rule.type === 3) {
+        let imported: CSSStyleSheet | null | undefined;
+        try {
+          imported = rule.styleSheet;
+        } catch {
+          return true;
+        }
+        if (!imported) return true;
+        if (!visited.has(imported)) {
+          visited.add(imported);
+          try {
+            if (imported.cssRules && walk(imported.cssRules, readerSheet)) return true;
+          } catch {
+            return true;
+          }
+        }
+        continue;
+      }
+      if (predicate(rule, readerSheet)) return true;
+      if (rule.cssRules && rule.cssRules.length > 0 && walk(rule.cssRules, readerSheet)) return true;
+    }
+    return false;
+  };
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (!sheet || visited.has(sheet)) continue;
+    visited.add(sheet);
+    const owner = sheet.ownerNode as Element | null;
+    const marker = owner?.getAttribute?.("data-reader");
+    const isReaderSheet = Boolean(owner?.hasAttribute?.("data-reader") || marker != null);
+    if (skipReaderSheets && isReaderSheet && marker !== "user-css") continue;
+    try {
+      if (sheet.cssRules && walk(sheet.cssRules, isReaderSheet)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function documentMayHaveFitContent(doc: Document, viewer: HTMLElement): boolean {
+  if (!doc.styleSheets || typeof viewer.querySelector !== "function") return true;
+  try {
+    if (viewer.querySelector('[style*="fit-content" i]')) return true;
+  } catch {
+    try {
+      if (viewer.querySelector('[style*="fit-content"]')) return true;
+    } catch {
+      return true;
+    }
+  }
+  return scanStylesheetsForRule(doc, (rule) => {
+    if (!rule.style) return false;
+    const mw = typeof rule.style.getPropertyValue === "function" ? rule.style.getPropertyValue("max-width") : "";
+    if (mw.includes("fit-content")) return true;
+    return typeof rule.cssText === "string" && rule.cssText.includes("fit-content");
+  });
+}
+
+function documentMayHaveBackgroundImage(doc: Document, viewer: HTMLElement): boolean {
+  if (!doc.styleSheets || typeof viewer.querySelector !== "function") return true;
+  try {
+    if (viewer.querySelector('[style*="background" i]')) return true;
+  } catch {
+    try {
+      if (viewer.querySelector('[style*="background"]')) return true;
+    } catch {
+      return true;
+    }
+  }
+  return scanStylesheetsForRule(
+    doc,
+    (rule) => {
+      if (!rule.style || typeof rule.style.getPropertyValue !== "function") return false;
+      const bgImg = rule.style.getPropertyValue("background-image").trim().toLowerCase();
+      if (bgImg && bgImg !== "none") return true;
+      const bg = rule.style.getPropertyValue("background").trim().toLowerCase();
+      return bg.includes("url(") || bg.includes("gradient(");
+    },
+    true,
+  );
+}
+
+/**
+ * Build a fast leaf-inline skip predicate for `applyContainedBlockWidth`:
+ * childless inline tags (`<a>`, `<span>`, etc.) without inline styles can never
+ * become block/overflowing boxes unless a stylesheet rule sets display/width/min-width on them.
+ */
+function buildLeafInlineSkipMatcher(doc: Document): (el: HTMLElement) => boolean {
+  const sheets = doc.styleSheets;
+  if (!sheets || hasUnindexedAuthorStylesheets(doc)) return () => false;
+  const selectors: string[] = [];
+  let unknown = false;
+  const visited = new Set<CSSStyleSheet>();
+  const walk = (rules: ArrayLike<CSSRule>): void => {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i] as CssRuleLikeForScan | null;
+      if (!rule) continue;
+      if ("styleSheet" in rule || rule.type === 3) {
+        let imported: CSSStyleSheet | null | undefined;
+        try {
+          imported = rule.styleSheet;
+        } catch {
+          unknown = true;
+          return;
+        }
+        if (!imported) {
+          unknown = true;
+          return;
+        }
+        if (!visited.has(imported)) {
+          visited.add(imported);
+          try {
+            if (imported.cssRules) walk(imported.cssRules);
+          } catch {
+            unknown = true;
+            return;
+          }
+        }
+        continue;
+      }
+      if (typeof rule.selectorText === "string" && rule.selectorText && rule.style && typeof rule.style.getPropertyValue === "function") {
+        const display = rule.style.getPropertyValue("display").trim().toLowerCase();
+        const width = rule.style.getPropertyValue("width").trim();
+        const minWidth = rule.style.getPropertyValue("min-width").trim();
+        if ((display && display !== "inline") || width !== "" || minWidth !== "") {
+          selectors.push(rule.selectorText);
+        }
+      }
+      if (rule.cssRules && rule.cssRules.length > 0) walk(rule.cssRules);
+      if (unknown) return;
+    }
+  };
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (!sheet || visited.has(sheet)) continue;
+    visited.add(sheet);
+    const owner = sheet.ownerNode as Element | null;
+    const marker = owner?.getAttribute?.("data-reader");
+    if (marker && marker !== "user-css") continue;
+    try {
+      if (sheet.cssRules) walk(sheet.cssRules);
+    } catch {
+      unknown = true;
+      break;
+    }
+    if (unknown) break;
+  }
+  if (unknown) return () => false;
+  if (selectors.length === 0) {
+    return (el: HTMLElement) =>
+      LEAF_INLINE_TAGS.has(el.localName) &&
+      (el.childElementCount ?? el.children?.length ?? 0) === 0 &&
+      !el.hasAttribute?.("style") &&
+      !el.hasAttribute?.("width");
+  }
+  const combined = selectors.join(",");
+  let combinedWorks: boolean | null = null;
+  return (el: HTMLElement): boolean => {
+    if (
+      !LEAF_INLINE_TAGS.has(el.localName) ||
+      (el.childElementCount ?? el.children?.length ?? 0) > 0 ||
+      el.hasAttribute?.("style") ||
+      el.hasAttribute?.("width")
+    ) {
+      return false;
+    }
+    if (typeof el.matches !== "function") return false;
+    if (combinedWorks !== false) {
+      try {
+        const hit = el.matches(combined);
+        combinedWorks = true;
+        return !hit;
+      } catch {
+        combinedWorks = false;
+      }
+    }
+    for (let i = 0; i < selectors.length; i++) {
+      try {
+        if (el.matches(selectors[i])) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  };
+}
+
+function trailingTextForOverflowProbe(el: HTMLElement): string {
+  const childNodes = el.childNodes;
+  if (!childNodes) return el.textContent ?? "";
+  if (childNodes.length === 1 && childNodes[0]?.nodeType === 3) {
+    const data = (childNodes[0] as Text).data ?? "";
+    return data.length > 64 ? data.slice(-64) : data;
+  }
+  return el.textContent ?? "";
 }
 
 let nextCurlSourceId = 0;
@@ -965,7 +1429,15 @@ export class ChapterPaginator {
     inputId: number,
     hasAdjacentChapter: boolean,
   ): "moving" | "chapter" | "book-edge" | "reserved" | "duplicate" | "unavailable" {
-    return motionTurn(this as unknown as NativeSnapAndMotionHost, direction, inputId, hasAdjacentChapter);
+    try {
+      return motionTurn(this as unknown as NativeSnapAndMotionHost, direction, inputId, hasAdjacentChapter);
+    } catch (error) {
+      if (error instanceof DomCloneOverlayDeclinedError) {
+        this.onPageMotionFault(error);
+        return "unavailable";
+      }
+      throw error;
+    }
   }
 
   motionBeginDrag(direction: MotionDirection): number | null {
@@ -973,7 +1445,15 @@ export class ChapterPaginator {
   }
 
   motionDrag(ticket: number, dx: number): void {
-    motionDrag(this as unknown as NativeSnapAndMotionHost, ticket, dx);
+    try {
+      motionDrag(this as unknown as NativeSnapAndMotionHost, ticket, dx);
+    } catch (error) {
+      if (error instanceof DomCloneOverlayDeclinedError) {
+        this.onPageMotionFault(error);
+        return;
+      }
+      throw error;
+    }
   }
 
   setPointerHint(anchorYNorm: number, currentYNorm: number): void {
@@ -997,7 +1477,15 @@ export class ChapterPaginator {
   }
 
   motionRelease(ticket: number, direction: -1 | 0 | 1, velocity: number | null): boolean {
-    return motionRelease(this as unknown as NativeSnapAndMotionHost, ticket, direction, velocity);
+    try {
+      return motionRelease(this as unknown as NativeSnapAndMotionHost, ticket, direction, velocity);
+    } catch (error) {
+      if (error instanceof DomCloneOverlayDeclinedError) {
+        this.onPageMotionFault(error);
+        return false;
+      }
+      throw error;
+    }
   }
 
   prepareMotion(touchContact = false): void {
@@ -1813,7 +2301,30 @@ export class ChapterPaginator {
     );
     const parent = viewer.parentElement;
     const parentCs = parent && doc.defaultView ? doc.defaultView.getComputedStyle(parent) : null;
-    const baseW = parent?.clientWidth || this.iframe.clientWidth || viewer.clientWidth;
+    const dpr =
+      win?.devicePixelRatio && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0
+        ? win.devicePixelRatio
+        : 1;
+    const readPreciseClientWidth = (el: HTMLElement | null | undefined, cs: CSSStyleDeclaration | null): number => {
+      if (!el) return 0;
+      const cw = el.clientWidth || 0;
+      if (cw <= 0) return 0;
+      if (typeof el.getBoundingClientRect === "function") {
+        const rectW = el.getBoundingClientRect().width;
+        if (Number.isFinite(rectW) && rectW > 0) {
+          const borderW = cs
+            ? (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
+            : 0;
+          const precise = Math.max(0, rectW - borderW);
+          if (Math.abs(precise - cw) <= 1) return precise;
+        }
+      }
+      return cw;
+    };
+    const baseW =
+      readPreciseClientWidth(parent, parentCs) ||
+      readPreciseClientWidth(this.iframe, null) ||
+      readPreciseClientWidth(viewer, null);
     // 书可能声明 body padding（如 LK 的 0 5px），分页宽度要用内容区宽度，
     // 否则 viewer 会溢出 body 右侧，出现横向滚动条。
     const pageW = Math.max(
@@ -1976,9 +2487,21 @@ export class ChapterPaginator {
     const insetRight = marginRight + authorInsetRight;
     const pageInsets = !scrollMode && !this.fixedLayout && !comfortArea && geometry.columns === 1 &&
       insetLeft + insetRight > 0 && legacyW > 0;
+    let appliedInsetLeft = insetLeft;
+    let appliedInsetRight = insetRight;
     if (pageInsets) {
-      geometry = createSpreadGeometry(legacyW, insetLeft + insetRight, 1, MIN_COLUMN_WIDTH_PX);
-      w = pageW + authorInsetLeft + authorInsetRight;
+      const viewerBorders = this.readViewerHorizontalBorders(viewer, win);
+      const borderTotal = viewerBorders.left + viewerBorders.right;
+      const fractionalDpr = dpr > 1 && Math.abs(dpr - Math.round(dpr)) > 1e-4;
+      const snapPx = (value: number): number =>
+        fractionalDpr ? Math.round(value * dpr) / dpr : value;
+      const targetW = snapPx(pageW + authorInsetLeft + authorInsetRight);
+      appliedInsetLeft = snapPx(insetLeft);
+      appliedInsetRight = snapPx(insetRight);
+      const snappedGap = appliedInsetLeft + appliedInsetRight;
+      const contentW = Math.max(0, targetW - borderTotal - snappedGap);
+      geometry = createSpreadGeometry(contentW, snappedGap, 1, MIN_COLUMN_WIDTH_PX);
+      w = targetW;
       if (parent && authorInsetLeft + authorInsetRight > 0) this.foldParentHorizontalPadding(parent);
     }
     this.spreadGeometry = geometry;
@@ -2003,8 +2526,8 @@ export class ChapterPaginator {
     }
     if (pageInsets) {
       viewer.style.boxSizing = "border-box";
-      viewer.style.paddingLeft = `${insetLeft}px`;
-      viewer.style.paddingRight = `${insetRight}px`;
+      viewer.style.paddingLeft = `${appliedInsetLeft}px`;
+      viewer.style.paddingRight = `${appliedInsetRight}px`;
     }
     if (this.verticalMode) {
       if (!comfortArea || spreadInsets) {
@@ -2306,6 +2829,23 @@ export class ChapterPaginator {
       const right =
         (parseFloat(cs.borderRightWidth) || 0) + (parseFloat(cs.paddingRight) || 0);
       return { left, right };
+    } catch {
+      return { left: 0, right: 0 };
+    }
+  }
+
+  /** viewer 自身水平 border；单页 pageInsets 覆写 viewer padding，但必须保留并扣除 border。 */
+  private readViewerHorizontalBorders(
+    viewer: HTMLElement,
+    win: Window | null,
+  ): { left: number; right: number } {
+    try {
+      const cs = win?.getComputedStyle(viewer);
+      if (!cs) return { left: 0, right: 0 };
+      return {
+        left: parseFloat(cs.borderLeftWidth) || 0,
+        right: parseFloat(cs.borderRightWidth) || 0,
+      };
     } catch {
       return { left: 0, right: 0 };
     }
@@ -3085,9 +3625,10 @@ export class ChapterPaginator {
       return;
     }
 
-    const skipSubtreeTags = new Set(["table", "img", "svg", "video", "audio", "canvas", "ruby", "math"]);
+    const skipSubtreeTags = new Set(["table", "img", "svg", "video", "audio", "canvas", "ruby", "math", "br", "wbr"]);
     const blockDisplays = /^(?:block|flow-root|flex|grid|list-item|inline-block|inline-flex|inline-grid)$/u;
     const fullpageClassRe = /(?:^|\s)(?:illus|kuchie|cover|duokan-image-fullscreen)(?:\s|$)/u;
+    const canSkipLeafInline = buildLeafInlineSkipMatcher(doc);
     const fixed = new Set<HTMLElement>();
     const allFixes: ContentFitFix[] = [];
 
@@ -3098,6 +3639,7 @@ export class ChapterPaginator {
         for (const child of Array.from(parent.children ?? [])) {
           const el = child as HTMLElement;
           if (skipSubtreeTags.has(el.localName)) continue;
+          if (canSkipLeafInline(el)) continue;
           if (
             el.hasAttribute?.("data-reader") ||
             el.hasAttribute?.("data-reader-image-group") ||
@@ -3192,7 +3734,8 @@ export class ChapterPaginator {
     const writes: ContentFitWrite[] = [];
     const epsilon = 0.5;
     const pageHeight = this.leafContentHeight(win);
-    const media = Array.from(viewer.querySelectorAll("img, .reader-top")) as HTMLElement[];
+    const mediaSelector = documentMayHaveBackgroundImage(doc, viewer) ? "img, .reader-top" : "img";
+    const media = Array.from(viewer.querySelectorAll(mediaSelector)) as HTMLElement[];
 
     for (const element of media) {
       if (!element.isConnected || !element.parentElement) continue;
@@ -3433,16 +3976,47 @@ export class ChapterPaginator {
       ? this.disableReaderTopMarginRules(readerSheet)
       : () => {};
     try {
+      // Single style flush after disabling L3 reader-top auto margins, replacing per-element offsetWidth reads.
+      void viewer.offsetWidth;
+      const ruleIndex = buildBookMarginRuleIndex(doc);
+      const viewerCs = win.getComputedStyle(viewer);
+      const viewerContentWidth = resolveBlockContainingContentWidth(
+        this.viewer,
+        this.scrollMode,
+        this.effectiveColumnWidth,
+        this.contentDoc,
+        viewer,
+        viewerCs,
+      );
+      const parentWidthFor = (parent: HTMLElement | null): { cs: CSSStyleDeclaration | null; width: number } => {
+        if (!parent || parent === viewer) return { cs: viewerCs, width: viewerContentWidth };
+        const cs = win.getComputedStyle(parent);
+        return {
+          cs,
+          width: resolveBlockContainingContentWidth(
+            this.viewer,
+            this.scrollMode,
+            this.effectiveColumnWidth,
+            this.contentDoc,
+            parent,
+            cs,
+          ),
+        };
+      };
+
+      // Pass 1A: Pure READ across all candidates (zero inline style mutations).
+      const pass1Styles = new Map<HTMLElement, CSSStyleDeclaration>();
+      const relaxedMaxWidthEls: HTMLElement[] = [];
       for (const el of candidates) {
-        void el.offsetWidth;
-        let cs = win.getComputedStyle(el);
+        const cs = win.getComputedStyle(el);
+        pass1Styles.set(el, cs);
         maxWidths.set(el, cs.maxWidth);
 
         const typedPercentage = hasComputedPercentageHorizontalMargin(el);
         const percentage =
           typedPercentage ??
           (hasPercentageHorizontalMargin(el.style) ||
-            hasPercentageHorizontalMarginInRules(doc, el));
+            ruleIndex.hasPercentageMarginInRules(el));
         const marginProbe: {
           percentage: boolean | undefined;
           maxWidth?: InlineStyleValue;
@@ -3450,22 +4024,13 @@ export class ChapterPaginator {
         } = { percentage, relaxedReaderMaxWidth: false };
 
         // 水平百分比 margin 是相对包含块的页面布局。若作者没有自己的 inline
-        // max-width，暂时解除 L3 的 40rem 默认值，才能读到作者原本的剩余宽度。
+        // max-width，先记录下来批量解除 L3 的 40rem 默认值，避免循环内读写交错。
         if (percentage === true) {
-          const parent = el.parentElement;
-          const parentStyle = parent ? win.getComputedStyle(parent) : win.getComputedStyle(viewer);
-          const parentWidth = resolveBlockContainingContentWidth(
-            this.viewer,
-            this.scrollMode,
-            this.effectiveColumnWidth,
-            this.contentDoc,
-            parent,
-            parentStyle
-          );
+          const { width: parentWidth } = parentWidthFor(el.parentElement);
           const symmetric = isSymmetricHorizontalMargin(cs.marginLeft, cs.marginRight);
           const insets = symmetric ? getReaderAutoBlockInsets({
             heading: /^h[1-6]$/iu.test(el.localName),
-            percentage, authoredSizing: hasAuthoredSizingIntent(doc, el),
+            percentage, authoredSizing: ruleIndex.hasAuthoredSizingIntent(el),
             float: cs.float, display: cs.display, position: cs.position, writingMode: cs.writingMode,
             parentWidth, contentWidth: TEXT_MEASURE.maxEm * this.settings.fontSizePx,
             marginLeft: parseFloat(cs.marginLeft), marginRight: parseFloat(cs.marginRight),
@@ -3476,50 +4041,42 @@ export class ChapterPaginator {
           const relaxedReaderMaxWidth = !insets && maxWidth.value === "";
           marginProbe.maxWidth = maxWidth;
           marginProbe.relaxedReaderMaxWidth = relaxedReaderMaxWidth;
-          if (relaxedReaderMaxWidth) {
-            el.style.setProperty("max-width", "none");
-            void el.offsetWidth;
-            cs = win.getComputedStyle(el);
-          }
+          if (relaxedReaderMaxWidth) relaxedMaxWidthEls.push(el);
         }
-        // The source probe walks CSSOM. C-16 percentage margins return before
-        // C-37/C-04, so only non-percentage candidates with an actual margin
-        // can reach that branch. Zero/auto direct children intentionally
-        // avoid an O(children × rules) scan here.
+        percentageMargins.set(el, marginProbe);
+      }
+
+      // Pass 1B: Batched max-width relaxation ONLY for percentage-margin candidates (usually 0).
+      if (relaxedMaxWidthEls.length > 0) {
+        for (const el of relaxedMaxWidthEls) {
+          el.style.setProperty("max-width", "none");
+        }
+        void viewer.offsetWidth;
+        for (const el of relaxedMaxWidthEls) {
+          pass1Styles.set(el, win.getComputedStyle(el));
+        }
+      }
+
+      // Pass 1C: Pure READ of authored margin/sizing sources and default content-box budget.
+      const measureWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
+      for (const el of candidates) {
+        const cs = pass1Styles.get(el)!;
+        const percentage = percentageMargins.get(el)?.percentage;
+
         if (shouldProbeAuthoredHorizontalMargin(percentage, cs.marginLeft, cs.marginRight)) {
-          // Run while the L3 auto rules are removed. This distinguishes a UA
-          // default (for example blockquote's 40px/40px) from an actual book
-          // or customCss declaration before C-04 sees resolved px margins.
-          authoredHorizontalMargins.set(el, hasAuthoredHorizontalMargin(doc, el));
+          authoredHorizontalMargins.set(el, ruleIndex.hasAuthoredHorizontalMargin(el));
           if (
             isSymmetricHorizontalMargin(cs.marginLeft, cs.marginRight) ||
             Array.from(el.children).some((child) => /^(?:block|flow-root|flex|grid|table|list-item)$/u.test(win.getComputedStyle(child).display))
           ) {
-            // Fixed/unknown sizing intent must keep the conservative C-04 path;
-            // only a definite absence can authorize C-40 natural centering or
-            // the auto-width bilateral inset below.
-            authoredSizingIntents.set(el, hasAuthoredSizingIntent(doc, el));
+            authoredSizingIntents.set(el, ruleIndex.hasAuthoredSizingIntent(el));
           }
         }
-        percentageMargins.set(el, marginProbe);
 
         const borderBoxW = getBorderBoxWidth(cs);
         widths.set(el, borderBoxW > 0 ? borderBoxW : el.getBoundingClientRect().width);
 
-        // [L3 默认版心预算] 仅先筛几何：普通顶层 auto-width 块若因自身
-        // padding/border 让 content-box 边框盒超过默认版心，再查作者 sizing。
-        // 这样不给每个普通段落增加 CSSOM 扫描，也避免改动作者显式 width。
-        const parent = el.parentElement;
-        const parentCs = parent ? win.getComputedStyle(parent) : null;
-        const containerWidth = resolveBlockContainingContentWidth(
-          this.viewer,
-          this.scrollMode,
-          this.effectiveColumnWidth,
-          this.contentDoc,
-          parent,
-          parentCs
-        );
-        const measureWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
+        const { width: containerWidth } = parentWidthFor(el.parentElement);
         const measure = Math.min(containerWidth, measureWidth);
         const contentWidthPx = Number.parseFloat(cs.width);
         const paddingBorderWidth =
@@ -3559,7 +4116,7 @@ export class ChapterPaginator {
           borderBoxW > measure + 0.5 &&
           !/(?:fit-content|max-content)/u.test(cs.maxWidth)
         ) {
-          if (hasAuthoredSizingIntent(doc, el) === false) {
+          if (ruleIndex.hasAuthoredSizingIntent(el) === false) {
             contentBoxBudgetFixes.push({
               el,
               containerWidth,
@@ -3577,7 +4134,7 @@ export class ChapterPaginator {
         for (const fix of contentBoxBudgetFixes) {
           const plan = planAutoBlockBox({
             containerWidth: fix.containerWidth,
-            measureWidth: TEXT_MEASURE.maxEm * this.settings.fontSizePx,
+            measureWidth,
             marginLeft: fix.marginLeft,
             marginRight: fix.marginRight,
             boxSizing: fix.boxSizing,
@@ -3618,9 +4175,10 @@ export class ChapterPaginator {
       // filtered candidate list: an excluded fullscreen element or any normal
       // block between two floats is a real sibling boundary and must end the
       // percentage grid group.
+      const reusePass1Styles = contentBoxBudgetFixes.length === 0;
       const groupEntries: PercentageFloatGroupEntry[] = Array.from(viewer.children).map((child) => {
         const el = child as HTMLElement;
-        const cs = win.getComputedStyle(el);
+        const cs = (reusePass1Styles ? pass1Styles.get(el) : undefined) ?? win.getComputedStyle(el);
         const fullpage =
           el.classList.contains("illus") ||
           el.classList.contains("kuchie") ||
@@ -3642,7 +4200,7 @@ export class ChapterPaginator {
           position: cs.position,
           writingMode: cs.writingMode,
           direction: cs.direction,
-          authorFullWidthIntent: eligible && isFloat ? hasAuthorFullWidthIntent(doc, el) : false,
+          authorFullWidthIntent: eligible && isFloat ? ruleIndex.hasAuthorFullWidthIntent(el) : false,
           percentageMargin: percentageMargins.get(el)?.percentage,
         };
       });
@@ -3663,6 +4221,7 @@ export class ChapterPaginator {
         groupEntriesByElement.set(viewer.children[index] as HTMLElement, entry);
       });
       const children = Array.from(viewer.children) as HTMLElement[];
+      let hadStage2FloatWrites = false;
       let groupIndex = 0;
       while (groupIndex < children.length) {
         const first = children[groupIndex];
@@ -3681,17 +4240,8 @@ export class ChapterPaginator {
 
         const firstEntry = groupEntriesByElement.get(members[0]);
         if (!firstEntry) continue;
-        const parent = members[0].parentElement;
-        const parentCs = parent && doc.defaultView ? doc.defaultView.getComputedStyle(parent) : null;
-        const parentW = resolveBlockContainingContentWidth(
-          this.viewer,
-          this.scrollMode,
-          this.effectiveColumnWidth,
-          this.contentDoc,
-          parent,
-          parentCs
-        );
-        const contentWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
+        const { width: parentW } = parentWidthFor(members[0].parentElement);
+        const contentWidth = measureWidth;
         const targetWidths = getPercentageFloatGroupTargetWidths(
           members.map((member) => groupEntriesByElement.get(member)?.percentageWidth ?? NaN),
           parentW,
@@ -3728,6 +4278,7 @@ export class ChapterPaginator {
             "important"
           );
         });
+        hadStage2FloatWrites = true;
         void viewer.offsetWidth;
         const viewerRect = viewer.getBoundingClientRect();
         let viewerPaddingLeft = 0;
@@ -3768,29 +4319,33 @@ export class ChapterPaginator {
           );
         }
       }
+      if (hadStage2FloatWrites) void viewer.offsetWidth;
 
+      // Pass 2 READ PHASE: decide all layout fixes while DOM is clean (zero style mutations in loop).
+      interface PendingMarginWrite {
+        readonly el: HTMLElement;
+        readonly marginLeft?: string;
+        readonly marginRight?: string;
+        readonly maxWidth?: string;
+        readonly maxWidthPriority?: string;
+        readonly preRelaxedMaxWidth?: InlineStyleValue;
+        readonly trackMaxWidth?: boolean;
+      }
+      const pendingMaxWidthRestores: Array<{ el: HTMLElement; maxWidth: InlineStyleValue }> = [];
+      const pendingFloatWrites: Array<{ el: HTMLElement; left: string; right: string }> = [];
+      const pendingMarginWrites: PendingMarginWrite[] = [];
       const autoMarginBatch = createAutoMarginBatch();
+      const canReusePass1InPass2 = reusePass1Styles && !hadStage2FloatWrites;
+
       for (const el of candidates) {
-        // 同一测量周期内已修正过则跳过，避免把上次写回的 margin
-        // 再当成书 margin 叠加一次（导致 namebox 732/-32 这类错误）。
         if (
           el.hasAttribute("data-reader-margin-fixed") ||
           el.hasAttribute("data-reader-float-layout-fixed")
         ) continue;
-        void el.offsetWidth;
-        const cs = win.getComputedStyle(el);
+        const cs = (canReusePass1InPass2 ? pass1Styles.get(el) : undefined) ?? win.getComputedStyle(el);
         const left = cs.marginLeft;
         const right = cs.marginRight;
-        const parent = el.parentElement;
-        const parentCs = parent && doc.defaultView ? doc.defaultView.getComputedStyle(parent) : null;
-        const parentW = resolveBlockContainingContentWidth(
-          this.viewer,
-          this.scrollMode,
-          this.effectiveColumnWidth,
-          this.contentDoc,
-          parent,
-          parentCs
-        );
+        const { cs: parentCs, width: parentW } = parentWidthFor(el.parentElement);
         const width = widths.get(el) ?? el.getBoundingClientRect().width;
         const meaningful = isMeaningfulHorizontalMargin;
         const originalMaxWidth = maxWidths.get(el) ?? "";
@@ -3805,10 +4360,6 @@ export class ChapterPaginator {
         const isTopFloat =
           el.classList.contains("reader-top") && /^(?:left|right)$/u.test(cs.float.trim().toLowerCase());
 
-
-        // Float is a separate layout unit. It must never fall through to the
-        // ordinary block margin compensator, even when a conservative gate
-        // decides that the original book geometry cannot be projected.
         if (isTopFloat) {
           const floatGroupMember = percentageFloatGroupMembers.has(el);
           const floatMargins = floatGroupMember
@@ -3819,12 +4370,12 @@ export class ChapterPaginator {
                 fullpage,
                 parentWidth: parentW,
                 width,
-                contentWidth: TEXT_MEASURE.maxEm * this.settings.fontSizePx,
+                contentWidth: measureWidth,
                 marginLeft: left,
                 marginRight: right,
                 authorFullWidthIntent:
                   groupEntriesByElement.get(el)?.authorFullWidthIntent ??
-                  hasAuthorFullWidthIntent(doc, el),
+                  ruleIndex.hasAuthorFullWidthIntent(el),
                 authoredHorizontalMargin: authoredHorizontalMargins.get(el),
                 percentageMargin: percentage?.percentage,
                 position: cs.position,
@@ -3833,81 +4384,48 @@ export class ChapterPaginator {
                 direction: cs.direction,
               });
           if (floatMargins) {
-            preserveFloatLayout(el, `${floatMargins.left}px`, `${floatMargins.right}px`);
+            pendingFloatWrites.push({ el, left: `${floatMargins.left}px`, right: `${floatMargins.right}px` });
           } else if (floatGroupMember || !fullpage) {
-            // Preserve the measured author/UA result through restoration of
-            // L3 auto margins. This is deliberately a px snapshot for this
-            // measure cycle; the next cycle restores and re-measures it.
-            preserveFloatLayout(el, left, right);
+            pendingFloatWrites.push({ el, left, right });
           }
           continue;
         }
 
-        // [L4-C16] 百分比水平 margin 已经以包含块为基准，不能再叠加版心
-        // base。此时 max-width 已按需解除，computed width/margin 就是书的
-        // 原始页面布局；用 inline important 穿过 L3 margin 默认值写回。
         if (isPercentageMarginLayout(percentage?.percentage === true, left, right)) {
           const insets = symmetricPercentageInsets.get(el);
           const ml = parseFloat(left) || 0;
           const mr = parseFloat(right) || 0;
-          this.marginFixes.push({
+          pendingMarginWrites.push({
             el,
-            left: snapshotInlineStyleProperty(el.style, "margin-left"),
-            right: snapshotInlineStyleProperty(el.style, "margin-right"),
-            maxWidth: insets || percentage?.relaxedReaderMaxWidth ? percentage?.maxWidth : undefined,
+            marginLeft: `${insets?.left ?? ml}px`,
+            marginRight: `${insets?.right ?? mr}px`,
+            maxWidth: insets ? `${insets.maxWidth}px` : undefined,
+            preRelaxedMaxWidth: insets || percentage?.relaxedReaderMaxWidth ? percentage?.maxWidth : undefined,
+            trackMaxWidth: Boolean(insets || percentage?.relaxedReaderMaxWidth),
           });
-          el.setAttribute("data-reader-margin-fixed", "1");
-          if (insets) el.style.setProperty("max-width", `${insets.maxWidth}px`);
-          el.style.setProperty("margin-left", `${insets?.left ?? ml}px`, "important");
-          el.style.setProperty("margin-right", `${insets?.right ?? mr}px`, "important");
           continue;
         }
 
-        // 有百分比声明但实际水平值为 0：不属于流体定位，撤销上面为测量
-        // 临时写入的 max-width，继续走普通版心逻辑。
+        let relaxedMaxWidthSnapshot: InlineStyleValue | undefined;
         if (percentage?.relaxedReaderMaxWidth && percentage.maxWidth) {
-          restoreInlineStyleProperty(el.style, "max-width", percentage.maxWidth);
+          pendingMaxWidthRestores.push({ el, maxWidth: percentage.maxWidth });
+          relaxedMaxWidthSnapshot = percentage.maxWidth;
         }
 
-        // 书明确写了“收缩到内容宽度”（fit-content / max-content）且没有
-        // 左右 margin：这是左对齐的内容容器，应放到版心列左缘，而不是
-        // 被 L3 强制居中或贴在窗口最左。
         if (
           !meaningful(left) &&
           !meaningful(right) &&
           hadFitContent
         ) {
-          const columnW = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
-          const desiredLeft = Math.max(0, (parentW - columnW) / 2);
-          this.marginFixes.push({
+          const desiredLeft = Math.max(0, (parentW - measureWidth) / 2);
+          pendingMarginWrites.push({
             el,
-            left: snapshotInlineStyleProperty(el.style, "margin-left"),
-            right: snapshotInlineStyleProperty(el.style, "margin-right"),
+            marginLeft: `${desiredLeft}px`,
+            marginRight: `${Math.max(0, parentW - desiredLeft - width)}px`,
           });
-          el.setAttribute("data-reader-margin-fixed", "1");
-          el.style.setProperty("margin-left", `${desiredLeft}px`, "important");
-          el.style.setProperty(
-            "margin-right",
-            `${Math.max(0, parentW - desiredLeft - width)}px`,
-            "important"
-          );
           continue;
         }
 
-        // [L3/L4-C31] Chromium may let a top-level float escape the reader's
-        // 40rem containing block: with the reader auto margin temporarily
-        // removed, restore only the physical float-side inset. Keep this
-        // branch after the intrinsic-size path so C-18 retains precedence.
-        // Explicit author margins, full-page classes, a box wider than the
-        // reader measure, or authored full-width/breakout intent all remain
-        // in the book's original layout.
-        // [L3/L4-C37] UA blockquote margins describe symmetric inner留白.
-        // Preserve that meaning by shrinking the effective max-width while
-        // leaving reader-top auto centering in charge after this transaction.
-        // This must stay after C-31 and before C-04; authored/unknown margins,
-        // floats, full-page elements and intrinsic-size paths never enter it.
-        // Typed OM keeps UA `auto` as a keyword. Resolved px from
-        // getComputedStyle(hr) is centering space, not an inset to deduct.
         const uaMargins = !hadFitContent && authoredHorizontalMargins.get(el) === false
           ? readComputedHorizontalMarginSpecifiedValues(el)
           : undefined;
@@ -3917,11 +4435,7 @@ export class ChapterPaginator {
                 readerTop: el.classList.contains("reader-top"),
                 authoredHorizontalMargin: authoredHorizontalMargins.get(el),
                 float: cs.float,
-                fullpage:
-                  el.classList.contains("illus") ||
-                  el.classList.contains("kuchie") ||
-                  el.classList.contains("cover") ||
-                  el.classList.contains("duokan-image-fullscreen"),
+                fullpage,
                 percentageMargin: percentage?.percentage,
                 parentWidth: parentW,
                 borderBoxWidth: width,
@@ -3932,21 +4446,16 @@ export class ChapterPaginator {
               })
             : null;
         if (uaSymmetricMaxWidth !== null) {
-          this.marginFixes.push({
+          pendingMarginWrites.push({
             el,
-            left: snapshotInlineStyleProperty(el.style, "margin-left"),
-            right: snapshotInlineStyleProperty(el.style, "margin-right"),
-            maxWidth: snapshotInlineStyleProperty(el.style, "max-width"),
+            maxWidth: `${uaSymmetricMaxWidth}px`,
+            maxWidthPriority: "important",
+            preRelaxedMaxWidth: relaxedMaxWidthSnapshot,
+            trackMaxWidth: true,
           });
-          el.setAttribute("data-reader-margin-fixed", "1");
-          el.style.setProperty("max-width", `${uaSymmetricMaxWidth}px`, "important");
           continue;
         }
 
-        // [L3/L4-C40] Explicit positive symmetric author margins on a normal
-        // centered block are bilateral whitespace. Keep the restored reader
-        // auto margins instead of translating the left value into C-04's
-        // one-sided indentation. Fixed/unknown sizing intent stays conservative.
         if (
           shouldKeepCenteredAuthorMargins({
             readerTop: el.classList.contains("reader-top"),
@@ -3978,7 +4487,7 @@ export class ChapterPaginator {
               fullpage: fullpage || viewer.classList.contains("fullpage-image") || viewer.classList.contains("pure-image-page"),
               percentageMargin: percentage?.percentage,
               borderBoxWidth: width,
-              contentWidth: Math.min(parentW, TEXT_MEASURE.maxEm * this.settings.fontSizePx),
+              contentWidth: Math.min(parentW, measureWidth),
             })
           ) {
             autoMarginBatch.add(el);
@@ -3986,36 +4495,28 @@ export class ChapterPaginator {
           continue;
         }
 
-        // An auto-width grouping block's nonnegative margins fit *inside* the
-        // default measure, just as they do inside a constrained parent link.
-        // Otherwise a direct sibling is wider than an identical nested card.
         const blockInsets = authoredHorizontalMargins.get(el) === true ? getReaderAutoBlockInsets({
           heading: /^h[1-6]$/iu.test(el.localName),
           groupedBlockContent: Array.from(el.children).some((child) =>
             /^(?:block|flow-root|flex|grid|table|list-item)$/u.test(win.getComputedStyle(child).display)),
           percentage: percentage?.percentage, authoredSizing: authoredSizingIntents.get(el),
           float: cs.float, display: cs.display, position: cs.position, writingMode: cs.writingMode,
-          parentWidth: parentW, contentWidth: TEXT_MEASURE.maxEm * this.settings.fontSizePx,
+          parentWidth: parentW, contentWidth: measureWidth,
           marginLeft: parseFloat(left), marginRight: parseFloat(right),
           borderBoxExtra: Math.max(0, width - parseFloat(cs.width)),
         }) : null;
         if (blockInsets) {
-          this.marginFixes.push({ el,
-            left: snapshotInlineStyleProperty(el.style, "margin-left"),
-            right: snapshotInlineStyleProperty(el.style, "margin-right"),
-            maxWidth: snapshotInlineStyleProperty(el.style, "max-width"),
+          pendingMarginWrites.push({
+            el,
+            marginLeft: `${blockInsets.left}px`,
+            marginRight: `${blockInsets.right}px`,
+            maxWidth: `${blockInsets.maxWidth}px`,
+            preRelaxedMaxWidth: relaxedMaxWidthSnapshot,
+            trackMaxWidth: true,
           });
-          el.setAttribute("data-reader-margin-fixed", "1");
-          el.style.setProperty("max-width", `${blockInsets.maxWidth}px`);
-          el.style.setProperty("margin-left", `${blockInsets.left}px`, "important");
-          el.style.setProperty("margin-right", `${blockInsets.right}px`, "important");
           continue;
         }
 
-        // [L3/L4-C37] getComputedStyle exposes UA blockquote margins as px.
-        // They are not author indentation and must retain the restored L3
-        // reader-top auto centering instead of being reinterpreted by C-04.
-        // `undefined` intentionally retains the old compatibility path.
         if (!shouldApplyBookMarginCompensation(authoredHorizontalMargins.get(el))) {
           continue;
         }
@@ -4023,10 +4524,6 @@ export class ChapterPaginator {
         const ml = parseFloat(left) || 0;
         const mr = parseFloat(right) || 0;
 
-        // [L3/L4 窄屏固定长度缩进] 先看 Typed OM 的最终 margin token：
-        // 长度 24/24 在窄屏也会恰好等于居中余量，不得再被 isAutoLike 当成 auto。
-        // 只对单栏宽不超过默认版心的普通横排顶层标题生效；宽屏仍走原 C-24/C-04
-        // 路径，因此宽屏目录位置保持不变。
         const heading = /^h[1-6]$/iu.test(el.localName);
         if (
           !this.fixedLayout &&
@@ -4042,7 +4539,6 @@ export class ChapterPaginator {
           !hadFitContent &&
           authoredSizingIntents.get(el) === false
         ) {
-          const measureWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
           if (parentW <= measureWidth + 0.5) {
             const typedMargins = readComputedHorizontalMarginSpecifiedValues(el);
             const typedLeft = typedMargins?.left;
@@ -4075,16 +4571,14 @@ export class ChapterPaginator {
                   paddingBorderWidth,
                 });
                 if (plan.maxWidth > 0) {
-                  this.marginFixes.push({
+                  pendingMarginWrites.push({
                     el,
-                    left: snapshotInlineStyleProperty(el.style, "margin-left"),
-                    right: snapshotInlineStyleProperty(el.style, "margin-right"),
-                    maxWidth: snapshotInlineStyleProperty(el.style, "max-width"),
+                    marginLeft: `${plan.marginLeft}px`,
+                    marginRight: `${plan.marginRight}px`,
+                    maxWidth: `${plan.maxWidth}px`,
+                    preRelaxedMaxWidth: relaxedMaxWidthSnapshot,
+                    trackMaxWidth: true,
                   });
-                  el.setAttribute("data-reader-margin-fixed", "1");
-                  el.style.setProperty("max-width", `${plan.maxWidth}px`);
-                  el.style.setProperty("margin-left", `${plan.marginLeft}px`, "important");
-                  el.style.setProperty("margin-right", `${plan.marginRight}px`, "important");
                   continue;
                 }
               }
@@ -4092,8 +4586,6 @@ export class ChapterPaginator {
           }
         }
 
-        // 作者/阅读器真正的 auto margin 即使在 computed style 中已变成 px，
-        // 仍应保持居中；显式相等 margin 不会恰好等于全部剩余空间。
         if (
           isAutoLikeHorizontalMargin({
             parentWidth: parentW,
@@ -4105,14 +4597,8 @@ export class ChapterPaginator {
           continue;
         }
 
-        // [L3/L4-C18] fit/max-content 盒的 margin:1em 是双侧留白，经过
-        // intrinsic-size 补偿后保持 reader auto 居中。普通 width:auto 或
-        // 固定宽度元素仍走 C-04，保留作者相对正文版心的显式缩进。
         if (shouldKeepSymmetricMarginsCentered(left, right, hadFitContent)) continue;
 
-        // [L3/L4-C16] Typed OM 和 CSSOM 都无法证明 margin 来源时，只在
-        // 作者原位留有余量、叠加正文版心必越列的严格情形保留原位。
-        // 这不是按尺寸猜百分比；普通 2em 缩进和原位本就越列都不会命中。
         if (
           percentage?.percentage === undefined &&
           shouldKeepContainingBlockMarginsWhenBaseWouldOverflow({
@@ -4122,14 +4608,11 @@ export class ChapterPaginator {
             marginRight: mr,
           })
         ) {
-          this.marginFixes.push({
+          pendingMarginWrites.push({
             el,
-            left: snapshotInlineStyleProperty(el.style, "margin-left"),
-            right: snapshotInlineStyleProperty(el.style, "margin-right"),
+            marginLeft: `${ml}px`,
+            marginRight: `${mr}px`,
           });
-          el.setAttribute("data-reader-margin-fixed", "1");
-          el.style.setProperty("margin-left", `${ml}px`, "important");
-          el.style.setProperty("margin-right", `${mr}px`, "important");
           continue;
         }
 
@@ -4141,14 +4624,43 @@ export class ChapterPaginator {
           marginRight: mr,
         });
 
-        this.marginFixes.push({
+        pendingMarginWrites.push({
           el,
-          left: snapshotInlineStyleProperty(el.style, "margin-left"),
-          right: snapshotInlineStyleProperty(el.style, "margin-right"),
+          marginLeft: `${desiredLeft}px`,
+          marginRight: `${desiredRight}px`,
         });
-        el.setAttribute("data-reader-margin-fixed", "1");
-        el.style.setProperty("margin-left", `${desiredLeft}px`, "important");
-        el.style.setProperty("margin-right", `${desiredRight}px`, "important");
+      }
+
+      // Pass 2 WRITE PHASE: flush all collected mutations in one tight pass with zero layout reads.
+      for (const item of pendingMaxWidthRestores) {
+        restoreInlineStyleProperty(item.el.style, "max-width", item.maxWidth);
+      }
+      for (const item of pendingFloatWrites) {
+        preserveFloatLayout(item.el, item.left, item.right);
+      }
+      for (const item of pendingMarginWrites) {
+        this.marginFixes.push({
+          el: item.el,
+          left: snapshotInlineStyleProperty(item.el.style, "margin-left"),
+          right: snapshotInlineStyleProperty(item.el.style, "margin-right"),
+          maxWidth: item.trackMaxWidth
+            ? (item.preRelaxedMaxWidth ?? snapshotInlineStyleProperty(item.el.style, "max-width"))
+            : undefined,
+        });
+        item.el.setAttribute("data-reader-margin-fixed", "1");
+        if (item.maxWidth !== undefined) {
+          if (item.maxWidthPriority) {
+            item.el.style.setProperty("max-width", item.maxWidth, item.maxWidthPriority);
+          } else {
+            item.el.style.setProperty("max-width", item.maxWidth);
+          }
+        }
+        if (item.marginLeft !== undefined) {
+          item.el.style.setProperty("margin-left", item.marginLeft, "important");
+        }
+        if (item.marginRight !== undefined) {
+          item.el.style.setProperty("margin-right", item.marginRight, "important");
+        }
       }
       autoMarginBatch.flush((fix) => this.marginFixes.push(fix));
     } finally {
@@ -4199,13 +4711,20 @@ export class ChapterPaginator {
     const doc = this.contentDoc;
     const viewer = this.viewer;
     if (!doc || !viewer || !doc.defaultView) return;
+    if (!documentMayHaveFitContent(doc, viewer)) return;
     const win = doc.defaultView;
+    // Phase 1: Pure READ (no inline max-width writes inside loop).
+    const matched: HTMLElement[] = [];
     for (const el of Array.from(viewer.querySelectorAll("*")) as HTMLElement[]) {
       if (el.closest(".illus, .kuchie, .cover, .duokan-image-fullscreen")) {
         continue;
       }
       const mw = win.getComputedStyle(el).maxWidth;
       if (!mw.includes("fit-content")) continue;
+      matched.push(el);
+    }
+    // Phase 2: Batched WRITE.
+    for (const el of matched) {
       this.fitContentFixes.push({ el, maxWidth: el.style.maxWidth });
       el.style.setProperty("max-width", `${TEXT_MEASURE.maxEm}rem`);
     }
@@ -4354,10 +4873,11 @@ export class ChapterPaginator {
     };
 
     for (const el of Array.from(viewer.querySelectorAll("*")) as HTMLElement[]) {
-      // Most chapter nodes do not carry manual padding whitespace.  Check
-      // text before getComputedStyle to avoid forcing style/layout work for
-      // every element on every measure pass.
-      if (!hasTrailingManualPaddingWhitespace(el.textContent ?? "")) continue;
+      // Skip large container wrappers before touching el.textContent (which concatenates entire chapters).
+      if ((el.childElementCount ?? 0) > 12) continue;
+      const tag = el.tagName.toLowerCase();
+      if (tag === "a" || tag === "br" || tag === "img" || tag === "hr" || tag === "svg") continue;
+      if (!hasTrailingManualPaddingWhitespace(trailingTextForOverflowProbe(el))) continue;
       if (el.hasAttribute("data-reader-inline-box-fixed") || isExcludedSemanticNode(el)) {
         continue;
       }
@@ -4605,14 +5125,47 @@ export class ChapterPaginator {
     this.spreadGeometry = geometry;
     this.effectiveColumns = geometry.columns;
 
-    let occupied = occupiedColumns(this.collectContentFragments(), geometry);
+    // Hide any prior tail-spacer before reading viewer.scrollWidth or fragments
+    // so a spacer from an earlier larger layout cannot skew column calibration.
+    if (this.tailSpacer && this.tailSpacer.style.display !== "none") {
+      this.tailSpacer.style.display = "none";
+    }
+
+    let fragments = this.collectContentFragments();
+    if (!this.verticalMode && !this.fixedLayout && fragments.length >= 2) {
+      let viewerPadLeft = 0;
+      let viewerPadRight = 0;
+      try {
+        const viewerCs = this.contentDoc?.defaultView?.getComputedStyle(viewer);
+        viewerPadLeft = parseFloat(viewerCs?.paddingLeft ?? "") || 0;
+        viewerPadRight = parseFloat(viewerCs?.paddingRight ?? "") || 0;
+      } catch {
+        // ignore
+      }
+      const calibrated = calibrateHorizontalColumnGeometry({
+        geometry,
+        fragments,
+        scrollWidth: viewer.scrollWidth,
+        paddingLeft: viewerPadLeft,
+        paddingRight: viewerPadRight,
+      });
+      if (calibrated !== geometry) {
+        geometry = calibrated;
+        this.spreadGeometry = geometry;
+        this.step = geometry.columnStep;
+        this.pageWidth = geometry.columnWidth;
+      }
+    }
+
+    let occupied = occupiedColumns(fragments, geometry);
     if (this.leadingColumnApplied && occupied && !canRetainLeadingColumn(occupied)) {
       // An authored break/layout prevented exactly one-column displacement.
       // Preserve that chapter as an independent boundary instead of guessing.
       this.leadingColumnGap.dispose();
       this.leadingColumnApplied = false;
       this.leadingColumnSupported = false;
-      occupied = occupiedColumns(this.collectContentFragments(), geometry);
+      fragments = this.collectContentFragments();
+      occupied = occupiedColumns(fragments, geometry);
     }
     const layout = createSpreadLayout(geometry, occupied, this.leadingColumnApplied ? 1 : 0);
     this.spreadLayout = layout;
@@ -4743,14 +5296,16 @@ export class ChapterPaginator {
 
     if (this.textIndex) {
       let range: Range | undefined;
-      for (const { node } of this.textIndex.nodes) {
+      const nodes = this.textIndex.nodes;
+      const collectNodeFragments = (node: Text): boolean => {
         try {
           const parent = node.parentElement;
-          if (parent?.closest?.('[data-reader="tail-spacer"]')) continue;
+          if (parent?.closest?.('[data-reader="tail-spacer"]')) return false;
           range ??= doc.createRange();
           range.selectNodeContents(node);
           const rects = range.getClientRects();
           const clip = parent ? clipBounds.get(parent) : undefined;
+          let added = false;
           for (let i = 0; i < rects.length; i++) {
             const r = rects[i];
             if (r.width <= 0 && r.height <= 0) continue;
@@ -4761,9 +5316,44 @@ export class ChapterPaginator {
               left: pageContentX(this.flowProgression === "rtl" ? rRight : rLeft, originClientX, scrollLeft, this.flowProgression),
               right: pageContentX(this.flowProgression === "rtl" ? rLeft : rRight, originClientX, scrollLeft, this.flowProgression),
             });
+            added = true;
           }
+          return added;
         } catch {
-          // ignore
+          return false;
+        }
+      };
+
+      const canFastSample =
+        nodes.length > 120 &&
+        !this.verticalMode &&
+        this.floatLayoutFixes.length === 0;
+      if (canFastSample) {
+        const sampledIndices = new Set<number>();
+        const sampleAt = (idx: number): boolean => {
+          if (idx < 0 || idx >= nodes.length || sampledIndices.has(idx)) return false;
+          sampledIndices.add(idx);
+          return collectNodeFragments(nodes[idx].node);
+        };
+        // Collect first 16 visible text nodes, 8 midpoint nodes (for column calibration
+        // linearity verification), and last 16 visible text nodes in O(1).
+        let headFound = 0;
+        for (let i = 0; i < nodes.length && headFound < 16; i++) {
+          if (sampleAt(i)) headFound++;
+        }
+        const midCenter = Math.floor(nodes.length / 2);
+        let midFound = 0;
+        for (let offset = 0; offset < 32 && midFound < 8; offset++) {
+          const idx = offset % 2 === 0 ? midCenter + (offset >> 1) : midCenter - ((offset + 1) >> 1);
+          if (sampleAt(idx)) midFound++;
+        }
+        let tailFound = 0;
+        for (let i = nodes.length - 1; i >= 0 && tailFound < 16; i--) {
+          if (sampleAt(i)) tailFound++;
+        }
+      } else {
+        for (const { node } of nodes) {
+          collectNodeFragments(node);
         }
       }
     }

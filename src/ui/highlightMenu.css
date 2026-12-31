@@ -29,6 +29,15 @@
 .hl-s-squiggly { text-decoration: underline wavy 1.5px var(--hl-line); text-underline-offset: 0.2em; text-decoration-skip-ink: none; }
 
 /* ---- menu layout: rows stacked; each row wraps on a narrow screen ---- */
+.reader-context-menu {
+  scroll-margin-top: var(--safe-top);
+  scroll-margin-bottom: var(--safe-bottom);
+}
+
+.reader-context-menu.is-above {
+  --popover-side: 1;
+}
+
 .reader-context-menu.has-highlight {
   flex-direction: column;
   max-width: min(360px, calc(100vw - 16px));

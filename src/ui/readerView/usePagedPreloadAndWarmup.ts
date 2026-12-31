@@ -120,6 +120,25 @@ export interface UsePagedPreloadAndWarmupOptions {
 }
 
 const INTRA_TEXTURE_WARM_DELAY_MS = 40;
+/** Chapters larger than this cap curl/flip/cover lookahead warmup to adjacent ±1 pages. */
+const HUGE_WARMUP_PAGE_THRESHOLD = 30;
+/** Departing chapters exceeding these bounds are disposed immediately instead of retained as spare iframes. */
+const HUGE_SPARE_PAGE_THRESHOLD = 40;
+const HUGE_SPARE_DOM_NODE_THRESHOLD = 1200;
+
+function isHugeDepartingChapter(slot: PaginatorSlot): boolean {
+  try {
+    const doc = slot.iframe?.contentDocument;
+    const body = doc?.body;
+    if (!body || typeof body.getElementsByTagName !== "function") return false;
+    const elementCount = body.getElementsByTagName("*").length;
+    if (elementCount > HUGE_SPARE_DOM_NODE_THRESHOLD) return true;
+    const pageCount = slot.paginator?.pageCount ?? (slot.state.status === "ready" ? slot.state.pageCount : 0);
+    return pageCount > HUGE_SPARE_PAGE_THRESHOLD && elementCount > 0;
+  } catch {
+    return false;
+  }
+}
 
 export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) {
   const {
@@ -135,6 +154,8 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
 
   const preloadGenerationRef = useRef(0);
   const backgroundPausedRef = useRef(typeof document !== "undefined" && document.visibilityState === "hidden");
+  const overlayInputPausedRef = useRef(isOverlayInputPaused);
+  overlayInputPausedRef.current = isOverlayInputPaused;
   const [preloadSchedule] = useState(() => new ChapterPreloadSchedule(idleGate, gateKeys.preloadTaskKey));
   const preloadDispatchRef = useRef<AbortController | null>(null);
   const preloadInFlightSlotRef = useRef<PaginatorSlot | null>(null);
@@ -161,6 +182,8 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     typeof createImageBitmap === "function" &&
     !opts.leafSlotRef?.current &&
     !backgroundHeld() &&
+    !overlayInputPausedRef.current &&
+    !idleGate.isHeld(gateKeys.inputPausedHoldKey) &&
     !opts.presentationStandbyRef.current &&
     !opts.tabSuspendedRef.current &&
     (opts.turnMotionRef.current === "curl" || opts.turnMotionRef.current === "flip" || opts.turnMotionRef.current === "cover") &&
@@ -207,12 +230,18 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
       candidates.push({ slot: spare, pageIndex: edgePage });
     };
 
-    // Proactively warm in active reading direction (2-page lookahead + immediate opposite page +
-    // chapter-boundary spare) so rapid consecutive swipes always hit the GPU/ImageBitmap LRU.
-    if (isSpread || motionMode === "curl" || motionMode === "cover") pushActivePage(curPage);
-    pushActivePage(curPage + dir);
-    pushActivePage(curPage + 2 * dir);
-    pushActivePage(curPage - dir);
+    // Proactively warm in active reading direction; on huge chapters (> 30 pages)
+    // cap lookahead to adjacent ±1 pages so rapid turns and overlay panels never
+    // compete with 4 concurrent background rasterizations.
+    if (totalPages > HUGE_WARMUP_PAGE_THRESHOLD) {
+      pushActivePage(curPage + dir);
+      pushActivePage(curPage - dir);
+    } else {
+      if (isSpread || motionMode === "curl" || motionMode === "cover") pushActivePage(curPage);
+      pushActivePage(curPage + dir);
+      pushActivePage(curPage + 2 * dir);
+      pushActivePage(curPage - dir);
+    }
     const nearForwardBoundary = totalPages > 0 && curPage >= totalPages - 2;
     const nearBackwardBoundary = totalPages > 0 && curPage <= 1;
     if (dir === 1) {
@@ -917,8 +946,23 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
     slot.paginator?.closeForNavigation();
     slot.paginator?.clearSearchHighlight();
     slot.paginator?.setMotionCompanions?.([]);
-    slot.paginator?.setBackgroundIdleGate?.(idleGate);
     slot.restoreTicket = null;
+    if (
+      isHugeDepartingChapter(slot) &&
+      slot.iframe !== opts.chapterTurn.retainedOutgoingIframe &&
+      !opts.joinsRef.current?.owns(slot) &&
+      opts.seamRef.current?.slot !== slot
+    ) {
+      opts.chapterTrack.discard(slot);
+      slot.generation++;
+      slot.paginator?.dispose();
+      slot.paginator = null;
+      slot.path = null;
+      slot.spineIndex = null;
+      slot.ready = false;
+      return;
+    }
+    slot.paginator?.setBackgroundIdleGate?.(idleGate);
     opts.spareSlotsRef.current.push(slot);
   };
 
@@ -1059,6 +1103,12 @@ export function usePagedPreloadAndWarmup(opts: UsePagedPreloadAndWarmupOptions) 
 
   useEffect(() => {
     idleGate.setHold(gateKeys.inputPausedHoldKey, isOverlayInputPaused);
+    if (isOverlayInputPaused) {
+      abortCurlWarmup();
+    } else if (canWarmCurlTextures()) {
+      scheduleCurlTextureWarmup();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idleGate, gateKeys.inputPausedHoldKey, isOverlayInputPaused]);
 
   useEffect(() => {

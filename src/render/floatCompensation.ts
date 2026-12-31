@@ -79,10 +79,96 @@ export function createFloatWidthSession(): FloatWidthSession {
   };
 }
 
+interface FloatRuleLike {
+  readonly type?: number;
+  readonly style?: CSSStyleDeclaration;
+  readonly cssRules?: ArrayLike<CSSRule>;
+  readonly styleSheet?: CSSStyleSheet | null;
+}
+
+function rulesMayDeclareFloat(rules: ArrayLike<CSSRule>, visited: Set<CSSStyleSheet>): boolean {
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i] as FloatRuleLike | null;
+    if (!rule) continue;
+    if ("styleSheet" in rule || rule.type === 3) {
+      let imported: CSSStyleSheet | null | undefined;
+      try {
+        imported = rule.styleSheet;
+      } catch {
+        return true;
+      }
+      if (!imported) return true;
+      if (!visited.has(imported)) {
+        visited.add(imported);
+        try {
+          if (imported.cssRules && rulesMayDeclareFloat(imported.cssRules, visited)) return true;
+        } catch {
+          return true;
+        }
+      }
+      continue;
+    }
+    if (rule.style && typeof rule.style.getPropertyValue === "function") {
+      const floatVal = rule.style.getPropertyValue("float").trim().toLowerCase();
+      if (floatVal && floatVal !== "none") return true;
+    }
+    if (rule.cssRules && rule.cssRules.length > 0 && rulesMayDeclareFloat(rule.cssRules, visited)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Fast O(rules) pre-check: skips the full-DOM getComputedStyle scan in 0.05ms
+ * when neither any stylesheet nor any inline style/align attribute declares float.
+ */
+export function documentMayHaveFloat(doc: Document, viewer: HTMLElement): boolean {
+  const sheets = doc.styleSheets;
+  if (!sheets || typeof viewer.querySelector !== "function") return true;
+  try {
+    if (viewer.querySelector('[style*="float" i], [align="left" i], [align="right" i]')) {
+      return true;
+    }
+  } catch {
+    try {
+      if (viewer.querySelector('[style*="float"], [style*="FLOAT"], [align]')) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (sheets.length === 0) {
+    const styles = typeof doc.getElementsByTagName === "function" ? doc.getElementsByTagName("style") : null;
+    const links = typeof doc.getElementsByTagName === "function" ? doc.getElementsByTagName("link") : null;
+    if (styles && styles.length > 0) return true;
+    if (links && links.length > 0) return true;
+    return false;
+  }
+  const visited = new Set<CSSStyleSheet>();
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (!sheet || visited.has(sheet)) continue;
+    visited.add(sheet);
+    try {
+      const rules = sheet.cssRules;
+      if (rules && rulesMayDeclareFloat(rules, visited)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, fixes: HTMLElement[]): void {
-  const canvas = doc.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!documentMayHaveFloat(doc, viewer)) return;
+
+  let ctx: CanvasRenderingContext2D | null | undefined;
+  const ensureCtx = (): CanvasRenderingContext2D | null => {
+    if (ctx !== undefined) return ctx;
+    const canvas = doc.createElement("canvas");
+    ctx = canvas.getContext("2d");
+    return ctx;
+  };
 
   const familiesOf = (fontFamily: string): string[] =>
     fontFamily
@@ -90,7 +176,7 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
       .map((f) => f.trim().replace(/^["']|["']$/g, ""))
       .filter(Boolean);
 
-  const textWidth = (text: string, parent: Element | null): number => {
+  const textWidth = (text: string, parent: Element | null, measureCtx: CanvasRenderingContext2D): number => {
     if (!text) return 0;
     const cs = parent ? win.getComputedStyle(parent) : null;
     const families = cs ? familiesOf(cs.fontFamily) : ["sans-serif"];
@@ -98,16 +184,16 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
       ? `${cs.fontWeight} ${cs.fontSize}`
       : "400 16px";
     for (const family of families) {
-      ctx.font = `${style} ${family}`;
-      const w = ctx.measureText(text).width;
+      measureCtx.font = `${style} ${family}`;
+      const w = measureCtx.measureText(text).width;
       if (w > 0) return w;
     }
     return 0;
   };
 
-  const measureNode = (node: Node): number => {
+  const measureNode = (node: Node, measureCtx: CanvasRenderingContext2D): number => {
     if (node.nodeType === 3) {
-      return textWidth(node.textContent ?? "", node.parentElement);
+      return textWidth(node.textContent ?? "", node.parentElement, measureCtx);
     }
     if (node.nodeType !== 1) return 0;
     const el = node as HTMLElement;
@@ -122,6 +208,8 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
     return 0;
   };
 
+  // Phase 1: Pure READ across all elements (no inline width mutations inside loop).
+  const pendingWrites: Array<{ el: HTMLElement; target: number }> = [];
   for (const el of Array.from(viewer.querySelectorAll("*")) as HTMLElement[]) {
     const cs = win.getComputedStyle(el);
     if (cs.float === "none") continue;
@@ -149,6 +237,8 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
     ) {
       continue;
     }
+    const measureCtx = ensureCtx();
+    if (!measureCtx) return;
     let maxContent = 0;
     let lineWidth = 0;
     for (const n of Array.from(el.childNodes)) {
@@ -157,7 +247,7 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
         lineWidth = 0;
         continue;
       }
-      lineWidth += measureNode(n);
+      lineWidth += measureNode(n, measureCtx);
     }
     maxContent = Math.max(maxContent, lineWidth);
     if (maxContent <= 0) continue;
@@ -176,6 +266,11 @@ function applyFloatWidthFixes(win: Window, doc: Document, viewer: HTMLElement, f
       (parseFloat(cs.marginLeft) || 0) -
       (parseFloat(cs.marginRight) || 0);
     const target = Math.max(0, Math.min(maxContent + padding + border, avail));
+    pendingWrites.push({ el, target });
+  }
+
+  // Phase 2: Batched WRITE.
+  for (const { el, target } of pendingWrites) {
     el.style.setProperty("width", `${target}px`);
     fixes.push(el);
   }

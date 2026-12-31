@@ -1,10 +1,41 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseHTML } from "linkedom";
 import { Profiler, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WhisperFooter, type WhisperFooterProps } from "./WhisperFooter";
+import {
+  MOBILE_FOOTER_EXPANDED_KEY,
+  WhisperFooter,
+  type WhisperFooterProps,
+} from "./WhisperFooter";
 import { createReactDomHarness } from "../test/reactDomHarness";
 import { ReadingProgressStore } from "../features/reader-runtime/readingProgressStore";
+
+const originalLocalStorage = globalThis.localStorage;
+
+function installMockLocalStorage(): Map<string, string> {
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    },
+  });
+  return store;
+}
+
+beforeEach(() => {
+  installMockLocalStorage();
+});
+
+afterEach(() => {
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: originalLocalStorage,
+  });
+});
 
 function makePointerEvent(win: Window, type: string, init: PointerEventInit = {}): Event {
   const WindowEvent = (win as unknown as { Event: typeof Event }).Event;
@@ -604,7 +635,7 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
     }
   });
 
-  it("手机端单一灵动岛整合进度与返回/前进（零叠叠乐），原地变形展开滑块并在切面板时自动折叠 (#63)", async () => {
+  it("手机端单一灵动岛整合紧凑图标返回/前进与只读进度条，原地变形展开滑块与历史行，并在面板打开时暂退而不丢失记忆 (#63/#84)", async () => {
     const dom = createReactDomHarness();
     const onReturnBack = vi.fn();
     const onReturnForward = vi.fn();
@@ -628,22 +659,36 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
 
-      // Collapsed single capsule already integrates Back & Forward actions (no stacked second pill).
-      const backBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-back");
-      const fwdBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-forward");
-      expect(backBtn?.textContent).toBe("第一章");
-      expect(fwdBtn?.textContent).toBe("彩页");
+      // Collapsed single capsule integrates compact icon-only Back & Forward actions (no text crowding, no separators).
+      const backBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-bar .whisper-island-nav-btn.is-back.is-compact-icon");
+      const fwdBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-bar .whisper-island-nav-btn.is-forward.is-compact-icon");
+      expect(backBtn).not.toBeNull();
+      expect(fwdBtn).not.toBeNull();
+      expect(backBtn?.textContent).toBe("");
+      expect(fwdBtn?.textContent).toBe("");
+      expect(backBtn?.getAttribute("aria-label")).toBe("返回 第一章");
+      expect(fwdBtn?.getAttribute("aria-label")).toBe("前进到 彩页");
+      expect(dom.container.querySelector(".whisper-island-sep")).toBeNull();
+      expect(dom.container.querySelector(".whisper-island-history-row")).toBeNull();
+      expect(dom.container.querySelector(".whisper-island-micro-track")).toBeNull();
+      expect(dom.container.querySelector(".whisper-island-readonly-bar")).not.toBeNull();
+
       await dom.click(backBtn!);
       expect(onReturnBack).toHaveBeenCalledTimes(1);
       await dom.click(fwdBtn!);
       expect(onReturnForward).toHaveBeenCalledTimes(1);
 
-      // Tapping the progress trigger smoothly expands the same surface in-place.
+      // Tapping the progress trigger smoothly expands the same surface in-place and reveals the history row.
       const progressBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-progress-btn")!;
       expect(progressBtn.getAttribute("aria-expanded")).toBe("false");
       await dom.click(progressBtn);
       expect(footer.classList.contains("is-island-expanded")).toBe(true);
       expect(progressBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(dom.container.querySelector(".whisper-island-bar .whisper-island-nav-btn")).toBeNull();
+      const historyBack = dom.container.querySelector<HTMLButtonElement>(".whisper-island-history-row .whisper-island-nav-btn.is-back.is-history-chip");
+      const historyFwd = dom.container.querySelector<HTMLButtonElement>(".whisper-island-history-row .whisper-island-nav-btn.is-forward.is-history-chip");
+      expect(historyBack?.textContent).toBe("第一章");
+      expect(historyFwd?.textContent).toBe("彩页");
 
       // Persistent morph chevron toggles back to collapsed state.
       const toggleBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-toggle-btn")!;
@@ -651,11 +696,204 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       await dom.click(toggleBtn);
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
 
-      // Expanding again then opening another panel (e.g. TOC) auto-collapses the island.
+      // Expanding again then opening another panel (e.g. TOC) temporarily yields without wiping expanded memory.
       await dom.click(toggleBtn);
       expect(footer.classList.contains("is-island-expanded")).toBe(true);
       await dom.render(createElement(WhisperFooter, { ...mobileProps, sidebarOpen: true }));
       expect(footer.classList.contains("is-island-collapsed")).toBe(true);
+      expect(localStorage.getItem(MOBILE_FOOTER_EXPANDED_KEY)).toBe("1");
+      await dom.render(createElement(WhisperFooter, { ...mobileProps, sidebarOpen: false }));
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("手机端进度条展开状态跨 toolsVisible 隐藏、切章、重挂持久化记忆，且隐藏时干净中止拖拽 (#84)", async () => {
+    const onPreviewChange = vi.fn();
+    const baseMobileProps: WhisperFooterProps = {
+      currentPage: 1,
+      pageCount: 20,
+      readingMode: "paginated",
+      chapterIndex: 1,
+      totalChapters: 10,
+      bookProgressPct: 30,
+      mobile: true,
+      toolsVisible: true,
+      onPreviewChange,
+    };
+
+    const dom1 = createReactDomHarness();
+    try {
+      await dom1.render(createElement(WhisperFooter, baseMobileProps));
+      const footer1 = dom1.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer1.classList.contains("is-island-collapsed")).toBe(true);
+
+      // Expand and verify persistence key.
+      const toggleBtn = dom1.container.querySelector<HTMLButtonElement>(".whisper-island-toggle-btn")!;
+      await dom1.click(toggleBtn);
+      expect(footer1.classList.contains("is-island-expanded")).toBe(true);
+      expect(localStorage.getItem(MOBILE_FOOTER_EXPANDED_KEY)).toBe("1");
+
+      // Hiding tools, turning pages/chapters, and re-revealing tools must keep it expanded.
+      await dom1.render(createElement(WhisperFooter, { ...baseMobileProps, toolsVisible: false }));
+      await dom1.render(createElement(WhisperFooter, { ...baseMobileProps, toolsVisible: true, chapterIndex: 4, currentPage: 8 }));
+      expect(footer1.classList.contains("is-island-expanded")).toBe(true);
+      expect(localStorage.getItem(MOBILE_FOOTER_EXPANDED_KEY)).toBe("1");
+
+      // Active drag cleanly aborts if toolsVisible hides mid-drag without resetting expanded preference.
+      const track = dom1.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom1.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+      await dom1.dispatch(track, makePointerEvent(dom1.window, "pointerdown", { button: 0, pointerId: 7, clientX: 80, clientY: 702 }));
+      expect(dom1.container.querySelector(".whisper-drag-veil")).not.toBeNull();
+      await dom1.render(createElement(WhisperFooter, { ...baseMobileProps, toolsVisible: false }));
+      expect(dom1.container.querySelector(".whisper-drag-veil")).toBeNull();
+      expect(onPreviewChange).toHaveBeenLastCalledWith(null);
+      expect(localStorage.getItem(MOBILE_FOOTER_EXPANDED_KEY)).toBe("1");
+    } finally {
+      await dom1.dispose();
+    }
+
+    // Remounting (e.g., book switch or app reopen) restores expanded state from localStorage.
+    const dom2 = createReactDomHarness();
+    try {
+      await dom2.render(createElement(WhisperFooter, { ...baseMobileProps, chapterIndex: 0 }));
+      const footer2 = dom2.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer2.classList.contains("is-island-expanded")).toBe(true);
+
+      // Manually tapping collapse persists "0".
+      const collapseBtn = dom2.container.querySelector<HTMLButtonElement>(".whisper-island-toggle-btn")!;
+      await dom2.click(collapseBtn);
+      expect(footer2.classList.contains("is-island-collapsed")).toBe(true);
+      expect(localStorage.getItem(MOBILE_FOOTER_EXPANDED_KEY)).toBe("0");
+    } finally {
+      await dom2.dispose();
+    }
+
+    // Remounting after explicit collapse starts collapsed again.
+    const dom3 = createReactDomHarness();
+    try {
+      await dom3.render(createElement(WhisperFooter, baseMobileProps));
+      const footer3 = dom3.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer3.classList.contains("is-island-collapsed")).toBe(true);
+    } finally {
+      await dom3.dispose();
+    }
+  });
+
+  it("手机端收起态渲染全宽 3px 只读进度条（支持 RTL）及无文字紧凑图标导航，并修复 CSS 间距级联覆盖 (#84)", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./whisperFooter.css", import.meta.url), "utf8");
+    // Cascade fix: no conflicting mobile .whisper-meta-line { gap: 8px; } overriding .whisper-island-bar { gap: 4px; }.
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-island-bar\s*\{[^}]*gap:\s*4px;[^}]*overflow:\s*hidden;/s);
+    expect(css).not.toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-meta-line\s*\{[^}]*gap:\s*8px;/);
+    expect(css).toMatch(/\.whisper-island-readonly-bar\s*\{[^}]*height:\s*3px;[^}]*pointer-events:\s*none;/s);
+    expect(css).toMatch(/\.whisper-island-readonly-bar\.is-rtl\s+\.whisper-island-readonly-fill\s*\{[^}]*transform-origin:\s*right center;/s);
+    expect(css).toMatch(/\.whisper-footer\.is-island-expanded\s+\.whisper-island-readonly-bar\s*\{[^}]*height:\s*0;[^}]*opacity:\s*0;[^}]*margin:\s*0;/s);
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-island-surface\s*\{[^}]*max-width:\s*calc\(100vw - 16px\);[^}]*overflow:\s*hidden;/s);
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\.is-island-expanded\s+\.whisper-island-surface\s*\{[^}]*overflow:\s*visible;/s);
+
+    const dom = createReactDomHarness();
+    const baseProps: WhisperFooterProps = {
+      currentPage: 106,
+      pageCount: 108,
+      readingMode: "paginated",
+      chapterIndex: 0,
+      totalChapters: 10,
+      bookProgressPct: 42,
+      mobile: true,
+      toolsVisible: true,
+      returnBackLabel: "第十八章 超长标题测试不应该出现在收起态单行里",
+      onReturnBack: vi.fn(),
+      returnForwardLabel: "第二十九章 同样很长的目标章节名称",
+      onReturnForward: vi.fn(),
+    };
+    try {
+      await dom.render(createElement(WhisperFooter, { ...baseProps, rtl: false }));
+      const surface = dom.container.querySelector(".whisper-island-surface") as HTMLElement;
+      const readonlyBar = surface.querySelector(".whisper-island-readonly-bar") as HTMLElement;
+      const readonlyFill = readonlyBar.querySelector(".whisper-island-readonly-fill") as HTMLElement;
+      expect(readonlyBar).not.toBeNull();
+      expect(readonlyBar.getAttribute("aria-hidden")).toBe("true");
+      expect(readonlyBar.classList.contains("is-rtl")).toBe(false);
+      expect(readonlyFill.style.transform).toBe("scaleX(0.42)");
+
+      // Compact icon buttons carry full aria-label & title without injecting long chapter text into the single row.
+      const backBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-back.is-compact-icon")!;
+      const fwdBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-forward.is-compact-icon")!;
+      expect(backBtn.textContent).toBe("");
+      expect(fwdBtn.textContent).toBe("");
+      expect(backBtn.getAttribute("aria-label")).toBe("返回 第十八章 超长标题测试不应该出现在收起态单行里");
+      expect(fwdBtn.getAttribute("aria-label")).toBe("前进到 第二十九章 同样很长的目标章节名称");
+      expect(backBtn.title).toBe("返回 第十八章 超长标题测试不应该出现在收起态单行里");
+      expect(fwdBtn.title).toBe("前进到 第二十九章 同样很长的目标章节名称");
+
+      // RTL flips the readonly progress bar origin class cleanly.
+      await dom.render(createElement(WhisperFooter, { ...baseProps, rtl: true }));
+      expect(dom.container.querySelector(".whisper-island-readonly-bar")?.classList.contains("is-rtl")).toBe(true);
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("手机端展开态在独立历史行承载双 30 字超长章名并受 min-width:0 约束，底栏核心元素零挤压 (#84)", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./whisperFooter.css", import.meta.url), "utf8");
+    // CSS Grid shelf must explicitly constrain column track to minmax(0, 1fr) so long history chips never blow out narrow viewports.
+    expect(css).toMatch(/\.whisper-scrubber-shelf\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.whisper-scrubber-shelf-inner\s*\{[^}]*min-width:\s*0;[^}]*width:\s*100%;/s);
+    expect(css).toMatch(/\.whisper-island-history-row\s*\{[^}]*display:\s*flex;[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-island-nav-btn\.is-history-chip\s*\{[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-island-nav-btn\.is-history-chip:not\(:only-child\)\s*\{[^}]*max-width:\s*calc\(50% - 4px\);/s);
+    expect(css).toMatch(/\.whisper-footer\.is-mobile\s+\.whisper-island-nav-btn\.is-history-chip\s+\.whisper-island-nav-label\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*max-width:\s*none;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+
+    const dom = createReactDomHarness();
+    const onReturnBack = vi.fn();
+    const onReturnForward = vi.fn();
+    const longBackTitle = "第三十二章漫漫长夜里那座始终没有熄灭灯火的古老海边灯塔与归航者";
+    const longFwdTitle = "第六十八章穿越风暴海峡之后在晨雾中缓缓浮现的未知群岛与崭新航线";
+    try {
+      localStorage.setItem(MOBILE_FOOTER_EXPANDED_KEY, "1");
+      await dom.render(createElement(WhisperFooter, {
+        currentPage: 106,
+        pageCount: 108,
+        readingMode: "paginated",
+        chapterIndex: 5,
+        totalChapters: 80,
+        chapterNamed: true,
+        bookProgressPct: 15,
+        mobile: true,
+        toolsVisible: true,
+        returnBackLabel: longBackTitle,
+        onReturnBack,
+        returnForwardLabel: longFwdTitle,
+        onReturnForward,
+        statusAccessory: createElement("span", { className: "battery-indicator" }, "88%"),
+      }));
+
+      const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
+      expect(footer.classList.contains("is-island-expanded")).toBe(true);
+
+      // History row lives inside .whisper-scrubber-shelf-inner right below .whisper-scrubber-wrap.
+      const shelfInner = dom.container.querySelector(".whisper-scrubber-shelf-inner") as HTMLElement;
+      const historyRow = shelfInner.querySelector(".whisper-island-history-row") as HTMLElement;
+      expect(historyRow).not.toBeNull();
+      const backChip = historyRow.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-back.is-history-chip")!;
+      const fwdChip = historyRow.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-forward.is-history-chip")!;
+      expect(backChip.querySelector(".whisper-island-nav-label")?.textContent).toBe(longBackTitle);
+      expect(fwdChip.querySelector(".whisper-island-nav-label")?.textContent).toBe(longFwdTitle);
+
+      await dom.click(backChip);
+      await dom.click(fwdChip);
+      expect(onReturnBack).toHaveBeenCalledTimes(1);
+      expect(onReturnForward).toHaveBeenCalledTimes(1);
+
+      // Bottom bar hides compact nav buttons, keeping only progress text, battery, and collapse chevron unobstructed.
+      const bar = dom.container.querySelector(".whisper-island-bar") as HTMLElement;
+      expect(bar.querySelector(".whisper-island-nav-btn")).toBeNull();
+      expect(bar.querySelector(".whisper-island-progress-btn")?.textContent).toContain("本章 107/108 页 · 全书 15%");
+      expect(bar.querySelector(".battery-indicator")?.textContent).toBe("88%");
+      expect(bar.querySelector(".whisper-island-toggle-btn")?.getAttribute("aria-expanded")).toBe("true");
     } finally {
       await dom.dispose();
     }

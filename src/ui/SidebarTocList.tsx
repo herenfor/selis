@@ -47,6 +47,45 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
   const centerOnFirstOpen = useRef(memory.scrollTop.toc === undefined);
   const focusedKey = useRef<string>();
   const pendingFocus = useRef<string>();
+  const heightsRef = useRef(heights);
+  heightsRef.current = heights;
+  const measuredLevelsRef = useRef(0);
+
+  let presentLevelsMask = 0;
+  for (let i = rendered.start; i < rendered.end; i++) {
+    presentLevelsMask |= 1 << Math.min(rows[i].entry.level, 3);
+    if (presentLevelsMask === 0b1111) break;
+  }
+  const hasUnmeasuredLevel = live && (presentLevelsMask & ~measuredLevelsRef.current) !== 0;
+
+  // Rows are single-line. Measure a representative for each existing CSS depth,
+  // retaining fractional CSS pixels and avoiding zoom-scaled screen coordinates.
+  const measureHeights = (force = false): boolean => {
+    const list = root.current;
+    if (!list) return false;
+    const prev = heightsRef.current;
+    const next = [...prev];
+    let seen = 0;
+    for (const element of list.querySelectorAll<HTMLElement>("[data-toc-level]")) {
+      const level = Number(element.dataset.tocLevel);
+      const bit = 1 << level;
+      if ((seen & bit) !== 0) continue;
+      seen |= bit;
+      if (!force && (measuredLevelsRef.current & bit) !== 0) continue;
+      const css = getComputedStyle(element);
+      next[level] = parseFloat(css.height) + (css.boxSizing === "border-box" ? 0 :
+        parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth));
+    }
+    measuredLevelsRef.current = force ? seen : (measuredLevelsRef.current | seen);
+    if (next.some((height, i) => Math.abs(height - prev[i]) > 0.05)) {
+      memory.tocRowHeights = next;
+      setHeights(next);
+      return true;
+    }
+    return false;
+  };
+  const measureRef = useRef(measureHeights);
+  measureRef.current = measureHeights;
 
   const syncWindow = (force = false) => {
     const list = root.current, pane = list?.closest<HTMLDivElement>(".sidebar-toc-pane");
@@ -71,13 +110,39 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
     if (!live) return;
     const list = root.current!, pane = list.closest<HTMLDivElement>(".sidebar-toc-pane")!;
     pane.scrollTop = memory.scrollTop.toc ?? 0;
+    measuredLevelsRef.current = 0;
     let frame = 0;
+    let lastListHeight = -1;
+    let lastExpectedTotal = current.current.offsets[current.current.offsets.length - 1] ?? 0;
     const scroll = () => {
       memory.scrollTop.toc = pane.scrollTop;
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; syncRef.current(); });
     };
-    const observer = new ResizeObserver(() => syncRef.current(true));
+    const observer = new ResizeObserver((entries) => {
+      let paneResized = false;
+      let listScaleResized = false;
+      const expectedTotal = current.current.offsets[current.current.offsets.length - 1] ?? 0;
+      for (const entry of entries) {
+        if (entry.target === pane) {
+          paneResized = true;
+        } else if (entry.target === list) {
+          const height = entry.contentRect.height;
+          if (lastListHeight >= 0 && expectedTotal === lastExpectedTotal && Math.abs(height - lastListHeight) >= 1) {
+            listScaleResized = true;
+          }
+          lastListHeight = height;
+          lastExpectedTotal = expectedTotal;
+        }
+      }
+      if (paneResized || entries.length === 0) {
+        syncRef.current(true);
+        measureRef.current(true);
+      } else if (listScaleResized) {
+        measureRef.current(true);
+      }
+    });
     observer.observe(pane);
+    observer.observe(list);
     pane.addEventListener("scroll", scroll, { passive: true });
     return () => { cancelAnimationFrame(frame); observer.disconnect(); pane.removeEventListener("scroll", scroll); };
   }, [memory, live]);
@@ -117,36 +182,25 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
     memory.scrollTop.toc = pane.scrollTop;
     previousOffsets.current = offsets;
     syncRef.current(true);
-    const pending = pendingFocus.current;
-    if (pending) {
-      const target = list.querySelector<HTMLElement>(`[data-toc-key="${pending}"]`);
-      if (target) { pendingFocus.current = undefined; target.focus({ preventScroll: true }); }
+    const heightsChanged = measureRef.current(false);
+    if (!heightsChanged) centerOnFirstOpen.current = false;
+  }, [offsets, memory, live, follow, locate, onLocate, activeKey, rowByKey]);
+
+  useLayoutEffect(() => {
+    if (!live || !hasUnmeasuredLevel) return;
+    measureRef.current(false);
+  }, [live, hasUnmeasuredLevel]);
+
+  useLayoutEffect(() => {
+    if (!live || !pendingFocus.current) return;
+    const list = root.current;
+    if (!list) return;
+    const target = list.querySelector<HTMLElement>(`[data-toc-key="${pendingFocus.current}"]`);
+    if (target) {
+      pendingFocus.current = undefined;
+      target.focus({ preventScroll: true });
     }
-    // Rows are single-line. Measure a representative for each existing CSS depth,
-    // retaining fractional CSS pixels and avoiding zoom-scaled screen coordinates.
-    const measure = () => {
-      const next = [...heights], seen = new Set<number>();
-      for (const element of list.querySelectorAll<HTMLElement>("[data-toc-level]")) {
-        const level = Number(element.dataset.tocLevel);
-        if (seen.has(level)) continue;
-        seen.add(level);
-        const css = getComputedStyle(element);
-        next[level] = parseFloat(css.height) + (css.boxSizing === "border-box" ? 0 :
-          parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth));
-      }
-      if (next.some((height, i) => Math.abs(height - heights[i]) > 0.05)) {
-        memory.tocRowHeights = next;
-        setHeights(next);
-      } else centerOnFirstOpen.current = false;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    const observed = new Set<string>();
-    for (const row of list.querySelectorAll<HTMLElement>("[data-toc-level]")) {
-      if (!observed.has(row.dataset.tocLevel!)) { observed.add(row.dataset.tocLevel!); observer.observe(row); }
-    }
-    return () => observer.disconnect();
-  }, [offsets, rendered.start, rendered.end, heights, memory, live, follow, locate, onLocate, activeKey, rowByKey]);
+  }, [live, rendered.start, rendered.end, offsets]);
 
   const focusRow = (at: number) => {
     const list = root.current!, pane = list.closest<HTMLDivElement>(".sidebar-toc-pane")!;

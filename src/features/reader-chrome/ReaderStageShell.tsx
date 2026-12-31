@@ -90,6 +90,7 @@ type StageControls = ReturnType<typeof useReaderInteractionControls>["stageContr
 interface ReaderSelectionMenuProps {
   readonly activeSelection: SelectionContextPayload;
   readonly closing: boolean;
+  readonly touchUi: boolean;
   readonly book: Book | null;
   readonly spineIndex: number;
   readonly annotations: StageAnnotations;
@@ -106,6 +107,7 @@ interface ReaderSelectionMenuProps {
 function ReaderSelectionMenu({
   activeSelection,
   closing,
+  touchUi,
   book,
   spineIndex,
   annotations,
@@ -195,8 +197,12 @@ function ReaderSelectionMenu({
       }}
       position={{
         x: activeSelection.rect.right + 6,
-        y: activeSelection.rect.bottom + (activeSelection.crossPage ? 34 : 10),
+        y: activeSelection.rect.bottom + (touchUi || activeSelection.crossPage ? 36 : 10),
       }}
+      anchorRect={activeSelection.bounds ?? activeSelection.rect}
+      belowGap={touchUi || activeSelection.crossPage ? 36 : 10}
+      aboveGap={touchUi ? 14 : 10}
+      preferAboveOnTightFit={activeSelection.crossPageVisual?.handle.edge !== "start"}
       onCopy={(text) => {
         void navigator.clipboard.writeText(text).catch((error) =>
           setRuntimeIssues((issues) => [...issues, uiText("appUi.issue.copyFailed", { error: String(error) })]),
@@ -886,6 +892,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
                 <ReaderSelectionMenu
                   activeSelection={selectionPresence.value}
                   closing={selectionPresence.closing}
+                  touchUi={mobileChrome}
                   book={book}
                   spineIndex={spineIndex}
                   annotations={annotations}

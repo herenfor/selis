@@ -2,11 +2,27 @@ import { parseRgba } from "./darkThemeContrast";
 import { pageAxisSign, type PageProgression } from "./pagedDirection";
 
 export const CLONE_VIEWER_ATTR = "data-reader-viewer-clone";
+export const MAX_OVERLAY_CLONE_ELEMENTS = 1200;
 export const COVER_SHADOW_WIDTH_PX = 28;
 export const COVER_SHADOW_GRADIENT_NEXT =
   "linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
 export const COVER_SHADOW_GRADIENT_PREV =
   "linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.07) 45%, transparent)";
+
+export class DomCloneOverlayDeclinedError extends Error {
+  readonly elementCount: number;
+
+  constructor(elementCount: number) {
+    super(`DOM clone overlay declined: viewer has ${elementCount} elements (> ${MAX_OVERLAY_CLONE_ELEMENTS})`);
+    this.name = "DomCloneOverlayDeclinedError";
+    this.elementCount = elementCount;
+  }
+}
+
+export function canCloneViewerForOverlay(viewer: HTMLElement): boolean {
+  if (typeof viewer.getElementsByTagName !== "function") return true;
+  return viewer.getElementsByTagName("*").length <= MAX_OVERLAY_CLONE_ELEMENTS;
+}
 
 export interface PageOverlayOptions {
   readonly viewer: HTMLElement;
@@ -48,6 +64,12 @@ export function reversePaperColor(paper: string): [number, number, number] {
 
 /** Same containing block as the live viewer, even when only half the clone is exposed. */
 export function populatePageClip(clip: HTMLElement, viewer: HTMLElement): HTMLElement {
+  if (typeof viewer.getElementsByTagName === "function") {
+    const elementCount = viewer.getElementsByTagName("*").length;
+    if (elementCount > MAX_OVERLAY_CLONE_ELEMENTS) {
+      throw new DomCloneOverlayDeclinedError(elementCount);
+    }
+  }
   const doc = viewer.ownerDocument;
   // The clip spans the full viewport (200% of a spread face). Insets must
   // consume that space, not increase the clone's column width or height.

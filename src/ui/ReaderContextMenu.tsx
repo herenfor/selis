@@ -41,8 +41,25 @@ export interface ContextMenuPlacement extends ContextMenuPoint {
   vertical: "above" | "below";
 }
 
+export interface ContextMenuRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface ContextMenuPlacementOptions {
+  anchorRect?: ContextMenuRect;
+  aboveGap?: number;
+  belowGap?: number;
+  topMargin?: number;
+  bottomMargin?: number;
+  preferAboveOnTightFit?: boolean;
+}
+
 const MENU_MARGIN = 8;
 const DEFAULT_SIZE: ContextMenuSize = { width: 176, height: 48 };
+const DEFAULT_ANCHOR_GAP = 10;
 
 export function isUsableSelection(selection: ReaderSelectionPayload | null | undefined): selection is ReaderSelectionPayload {
   return Boolean(selection && selection.text.trim().length > 0);
@@ -54,18 +71,90 @@ export function getContextMenuPlacement(
   viewport: ContextMenuViewport,
   size: ContextMenuSize = DEFAULT_SIZE,
   margin = MENU_MARGIN,
+  options?: ContextMenuPlacementOptions,
 ): ContextMenuPlacement {
   const width = Math.max(1, size.width);
   const height = Math.max(1, size.height);
   const maxX = Math.max(margin, viewport.width - width - margin);
-  const maxY = Math.max(margin, viewport.height - height - margin);
+  const topMin = options?.topMargin ?? margin;
+  const bottomMargin = options?.bottomMargin ?? margin;
+  const bottomMax = viewport.height - bottomMargin;
   const horizontal = point.x + width + margin > viewport.width ? "left" : "right";
-  const vertical = point.y + height + margin > viewport.height ? "above" : "below";
-  const desiredX = horizontal === "left" ? point.x - width : point.x;
+  const rawX = horizontal === "left" ? point.x - width : point.x;
+
+  const anchorRect = options?.anchorRect;
+  if (anchorRect) {
+    const aboveGap = options.aboveGap ?? DEFAULT_ANCHOR_GAP;
+    const belowGap = options.belowGap ?? DEFAULT_ANCHOR_GAP;
+    const belowY = anchorRect.bottom + belowGap;
+    const aboveY = anchorRect.top - aboveGap - height;
+    const fitsBelow = belowY + height <= bottomMax;
+    const fitsAbove = aboveY >= topMin;
+    let vertical: "above" | "below";
+    let y: number;
+    if (fitsBelow) {
+      vertical = "below";
+      y = Math.max(topMin, belowY);
+    } else if (fitsAbove) {
+      vertical = "above";
+      y = Math.max(topMin, Math.min(bottomMax - height, aboveY));
+    } else if (options.preferAboveOnTightFit !== false) {
+      vertical = "above";
+      y = topMin;
+    } else {
+      vertical = "below";
+      y = Math.max(topMin, bottomMax - height);
+    }
+    const desiredX = rawX < margin || rawX > maxX
+      ? (anchorRect.left + anchorRect.right - width) / 2
+      : rawX;
+    const x = Math.min(Math.max(margin, desiredX), maxX);
+    return { x, y, horizontal, vertical };
+  }
+
+  const maxY = Math.max(topMin, bottomMax - height);
+  const vertical = point.y + height + bottomMargin > viewport.height ? "above" : "below";
   const desiredY = vertical === "above" ? point.y - height : point.y;
-  const x = Math.min(Math.max(margin, desiredX), maxX);
-  const y = Math.min(Math.max(margin, desiredY), maxY);
+  const x = Math.min(Math.max(margin, rawX), maxX);
+  const y = Math.min(Math.max(topMin, desiredY), maxY);
   return { x, y, horizontal, vertical };
+}
+
+function parsePx(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function readSafeAreaInsets(el: HTMLElement | null): { top: number; bottom: number } {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return { top: 0, bottom: 0 };
+  }
+  try {
+    const elStyle = el ? window.getComputedStyle(el) : null;
+    const rootStyle = typeof document !== "undefined" && document.documentElement
+      ? window.getComputedStyle(document.documentElement)
+      : null;
+    return {
+      top: Math.max(parsePx(elStyle?.scrollMarginTop), parsePx(rootStyle?.getPropertyValue("--safe-top"))),
+      bottom: Math.max(parsePx(elStyle?.scrollMarginBottom), parsePx(rootStyle?.getPropertyValue("--safe-bottom"))),
+    };
+  } catch {
+    return { top: 0, bottom: 0 };
+  }
+}
+
+function measureMenuSize(el: HTMLElement | null): ContextMenuSize {
+  if (!el) return DEFAULT_SIZE;
+  const { offsetWidth, offsetHeight } = el;
+  if (offsetWidth > 0 && offsetHeight > 0) {
+    return { width: offsetWidth, height: offsetHeight };
+  }
+  const rect = el.getBoundingClientRect?.();
+  if (rect && rect.width > 0 && rect.height > 0) {
+    return { width: rect.width, height: rect.height };
+  }
+  return DEFAULT_SIZE;
 }
 
 /** Highlight actions of the menu (ER-0106); without it the menu offers copy and add note only. */
@@ -85,6 +174,14 @@ export interface ReaderHighlightMenu {
 export interface ReaderContextMenuProps {
   selection: ReaderSelectionPayload | null;
   position: ContextMenuPoint;
+  /** Optional full visible selection bounds used to avoid overlapping selected text and handles. */
+  anchorRect?: ContextMenuRect;
+  /** Gap above `anchorRect.top` when flipping the menu above the selection. */
+  aboveGap?: number;
+  /** Gap below `anchorRect.bottom` when placing the menu below the selection. */
+  belowGap?: number;
+  /** When neither below nor above fits, pin to the top edge (true) or bottom edge (false). */
+  preferAboveOnTightFit?: boolean;
   /** Coordinates are viewport-relative; the component itself is position: fixed. */
   onCopy?(text: string): void;
   onCopyOriginal?(text: string): void;
@@ -125,25 +222,79 @@ export function ReaderContextMenu(props: ReaderContextMenuProps) {
   const hasTarget = Boolean(props.highlight?.target);
   // The button a description points at may be gone once the menu changes shape.
   useEffect(() => hideTip(), [hideTip, expanded, picking, hasTarget]);
-  const [placement, setPlacement] = useState<ContextMenuPlacement>(() => getContextMenuPlacement(props.position, {
-    width: typeof window === "undefined" ? 1024 : window.innerWidth,
-    height: typeof window === "undefined" ? 768 : window.innerHeight,
-  }));
+  const [placement, setPlacement] = useState<ContextMenuPlacement>(() => {
+    const safe = readSafeAreaInsets(null);
+    return getContextMenuPlacement(
+      props.position,
+      {
+        width: typeof window === "undefined" ? 1024 : window.innerWidth,
+        height: typeof window === "undefined" ? 768 : window.innerHeight,
+      },
+      DEFAULT_SIZE,
+      MENU_MARGIN,
+      {
+        anchorRect: props.anchorRect,
+        aboveGap: props.aboveGap,
+        belowGap: props.belowGap,
+        topMargin: MENU_MARGIN + safe.top,
+        bottomMargin: MENU_MARGIN + safe.bottom,
+        preferAboveOnTightFit: props.preferAboveOnTightFit,
+      },
+    );
+  });
+
+  const anchorLeft = props.anchorRect?.left;
+  const anchorTop = props.anchorRect?.top;
+  const anchorRight = props.anchorRect?.right;
+  const anchorBottom = props.anchorRect?.bottom;
+  const hasCrossPageBar = Boolean(props.crossPageBar);
+  const crossPageActive = props.crossPageBar?.active;
+  const crossPageCanPrev = props.crossPageBar?.canPrev;
+  const crossPageCanNext = props.crossPageBar?.canNext;
 
   useLayoutEffect(() => {
     if (!isUsableSelection(props.selection)) return;
     const update = () => {
-      const rect = menuRef.current?.getBoundingClientRect();
+      const el = menuRef.current;
+      const safe = readSafeAreaInsets(el);
       setPlacement(getContextMenuPlacement(
         props.position,
         { width: window.innerWidth, height: window.innerHeight },
-        rect ? { width: rect.width, height: rect.height } : DEFAULT_SIZE,
+        measureMenuSize(el),
+        MENU_MARGIN,
+        {
+          anchorRect: props.anchorRect,
+          aboveGap: props.aboveGap,
+          belowGap: props.belowGap,
+          topMargin: MENU_MARGIN + safe.top,
+          bottomMargin: MENU_MARGIN + safe.bottom,
+          preferAboveOnTightFit: props.preferAboveOnTightFit,
+        },
       ));
     };
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [props.position.x, props.position.y, props.selection, expanded, picking, props.highlight?.target]);
+  }, [
+    props.position.x,
+    props.position.y,
+    anchorLeft,
+    anchorTop,
+    anchorRight,
+    anchorBottom,
+    props.aboveGap,
+    props.belowGap,
+    props.preferAboveOnTightFit,
+    hasCrossPageBar,
+    crossPageActive,
+    crossPageCanPrev,
+    crossPageCanNext,
+    props.hidden,
+    props.selection,
+    expanded,
+    picking,
+    props.highlight?.target,
+  ]);
 
   useDismissLayer(isUsableSelection(props.selection) && !props.closing, () => {
     if (picking) setPicking(false);

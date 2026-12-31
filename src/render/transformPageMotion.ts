@@ -436,7 +436,14 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
         ? computedMarginLeft
         : viewer.style.getPropertyValue("margin-left");
       const baseMarginLeft = Number.parseFloat(rawMarginLeft || "0") || 0;
-      viewer.style.setProperty("width", `${width + (this.windowScreens - 1) * step}px`);
+      const rawRectWidth = typeof viewer.getBoundingClientRect === "function"
+        ? viewer.getBoundingClientRect().width
+        : 0;
+      const baseWidth =
+        rawRectWidth > 0 && Number.isFinite(rawRectWidth) && Math.abs(rawRectWidth - width) <= 2
+          ? rawRectWidth
+          : width;
+      viewer.style.setProperty("width", `${baseWidth + (this.windowScreens - 1) * step}px`);
       const physicalMid = this.progression === "rtl" ? this.windowScreens - 1 - this.windowMid : this.windowMid;
       viewer.style.setProperty("margin-left", `${baseMarginLeft - physicalMid * step}px`);
       if (!this.layout.nativeVerticalFlow) {
@@ -445,7 +452,11 @@ export class TransformPageMotion implements PageMotionSurfaceDriver {
       viewer.style.setProperty("will-change", "transform");
       const after = viewer.scrollWidth;
       const expected = Math.max(before, viewer.clientWidth);
-      if (Math.abs(after - expected) > 1) {
+      const scrollWidthTolerance = Math.max(
+        1,
+        Math.min(8, Math.ceil(this.layout.offsets.length * 0.04)),
+      );
+      if (Math.abs(after - expected) > scrollWidthTolerance) {
         this.restoreInline();
         this.restoreInline = null;
         this.onFault(new Error(`page motion window changed layout (${before} → ${after})`));

@@ -6,6 +6,7 @@ import { getCurlRenderPool, type CurlPoolLease, type CurlRenderPool } from "./cu
 import { rasterizePageToCanvas } from "./curl/pageCanvasSnapshot";
 import type { CurlRenderer } from "./curl/types";
 import type { CompanionLeaf, PageSource } from "./chapterJoin";
+import { DARK_THEME_CONTRAST_BATCHING_ATTR, DARK_THEME_MARKER } from "./darkThemeContrast";
 import { readSnapPosition } from "./nativeSnapPosition";
 import { pageAxisSign, type PageProgression } from "./pagedDirection";
 import { paperBackground, reversePaperColor } from "./pageOverlay";
@@ -630,6 +631,7 @@ export class ReaderViewportSnapshot {
   private moving = false;
   private externalHold = false;
   private pendingInvalidate = false;
+  private contrastBatchDirty = false;
   private blocked: boolean;
   private photoBackground: boolean;
   private disabled = false;
@@ -958,10 +960,37 @@ export class ReaderViewportSnapshot {
     this.pinnedKeys = [];
   }
 
+  private isContrastBatchActive(): boolean {
+    const viewer = this.options.viewer;
+    const doc = viewer.ownerDocument;
+    return (
+      viewer.getAttribute?.(DARK_THEME_CONTRAST_BATCHING_ATTR) === "1" ||
+      doc?.body?.getAttribute?.(DARK_THEME_CONTRAST_BATCHING_ATTR) === "1" ||
+      doc?.documentElement?.getAttribute?.(DARK_THEME_CONTRAST_BATCHING_ATTR) === "1"
+    );
+  }
+
   private hasRelevantMutation(records: readonly MutationRecord[]): boolean {
+    const contrastBatching = this.isContrastBatchActive();
+    let shouldInvalidate = false;
     for (const record of records) {
       if (record.type === "attributes" && record.attributeName === "data-reader-cursor-idle") continue;
+      if (record.type === "attributes" && record.attributeName === DARK_THEME_CONTRAST_BATCHING_ATTR) {
+        if (!contrastBatching && this.contrastBatchDirty) {
+          this.contrastBatchDirty = false;
+          shouldInvalidate = true;
+        }
+        continue;
+      }
       if (isTransientOverlayNode(record.target)) continue;
+      if (
+        contrastBatching &&
+        record.type === "attributes" &&
+        (record.attributeName === "style" || record.attributeName === DARK_THEME_MARKER)
+      ) {
+        this.contrastBatchDirty = true;
+        continue;
+      }
       if (record.type === "childList") {
         const added = Array.from(record.addedNodes ?? []);
         const removed = Array.from(record.removedNodes ?? []);
@@ -971,9 +1000,10 @@ export class ReaderViewportSnapshot {
           continue;
         }
       }
+      if (!contrastBatching) this.contrastBatchDirty = false;
       return true;
     }
-    return false;
+    return shouldInvalidate;
   }
 
   setExternalHold(held: boolean): void {
