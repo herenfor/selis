@@ -197,10 +197,47 @@ function selectWhisperFooterProgress(s: ReadingProgressSnapshot): WhisperFooterL
 }
 
 const HIDE_DELAY_MS = 1800;
+const MAX_VISIBLE_TICKS_MOBILE = 30;
+const MAX_VISIBLE_TICKS_DESKTOP = 60;
 const READING_KEYS = new Set([
   "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight",
   "PageDown", "PageUp", " ", "[", "]", "Escape",
 ]);
+
+function findTickForRatio(
+  ticks: readonly WhisperFooterChapterTick[],
+  ratio: number,
+): WhisperFooterChapterTick | undefined {
+  const len = ticks.length;
+  if (len === 0) return undefined;
+  let lo = 0;
+  let hi = len - 1;
+  let found = -1;
+  if (ticks[0].startRatio !== undefined) {
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const start = ticks[mid].startRatio ?? ticks[mid].positionPct / 100;
+      if (start <= ratio) {
+        found = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+  } else {
+    const threshold = ratio * 100 + 0.5;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ticks[mid].positionPct <= threshold) {
+        found = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+  }
+  return ticks[found >= 0 ? found : 0];
+}
 
 /**
  * Zen-mode desktop footer. A pointer resting on the footer no longer holds it
@@ -731,6 +768,16 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   }, [cancelMoveRaf]);
 
   // ---- 准确宏观与微观进度计算 ----
+  const tickIndexBySpine = useMemo(() => {
+    const map = new Map<number, number>();
+    for (let i = 0; i < chapterTicks.length; i += 1) {
+      if (!map.has(chapterTicks[i].spineIndex)) {
+        map.set(chapterTicks[i].spineIndex, i);
+      }
+    }
+    return map;
+  }, [chapterTicks]);
+
   const intraProgress =
     readingMode === "scroll"
       ? Math.min(1, Math.max(0, scrollProgress))
@@ -749,12 +796,19 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       return bookProgressPct;
     }
     if (chapterTicks.length > 0 && totalChapters > 0) {
-      const currentTick = chapterTicks.find((t) => t.spineIndex === chapterIndex) || chapterTicks[0];
-      const nextTick = chapterTicks.find((t) => t.spineIndex === chapterIndex + 1);
-      const startPct = currentTick ? currentTick.positionPct : 0;
-      const endPct = nextTick ? nextTick.positionPct : 100;
-      const span = Math.max(0, endPct - startPct);
-      return Math.min(100, Math.max(0, startPct + span * intraProgress));
+      const currentIdx = tickIndexBySpine.get(chapterIndex);
+      if (currentIdx !== undefined) {
+        const currentTick = chapterTicks[currentIdx];
+        const nextTick = chapterTicks[currentIdx + 1];
+        const startPct = currentTick.startRatio !== undefined
+          ? currentTick.startRatio * 100
+          : currentTick.positionPct;
+        const endPct = currentTick.endRatio !== undefined
+          ? currentTick.endRatio * 100
+          : (nextTick ? nextTick.positionPct : 100);
+        const span = Math.max(0, endPct - startPct);
+        return Math.min(100, Math.max(0, startPct + span * intraProgress));
+      }
     }
     if (totalChapters > 0) {
       const chapterWeight = 100 / totalChapters;
@@ -763,14 +817,48 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     return currentChapterProgressPct;
   })();
 
+  const hasUnknownLinearCount = useMemo(() => {
+    if (!chapterCounts) return false;
+    const { linear, counts } = chapterCounts;
+    for (let i = 0; i < counts.length; i += 1) {
+      if (linear[i] && counts[i].source === "unknown") return true;
+    }
+    return false;
+  }, [chapterCounts]);
+
+  // Multi-chapter paginated books with an explicit `contentAxis === null` are still
+  // scanning chapter weights while any linear chapter remains "unknown": never
+  // display a chapter-local fallback ratio as whole-book %.
+  const axisPending =
+    contentAxis === null &&
+    chapterCounts != null &&
+    hasUnknownLinearCount &&
+    readingMode === "paginated" &&
+    chapterCount > 1;
+  const atConfirmedBookEnd = Boolean(
+    scrubActual?.atEnd && (
+      chapterNumber !== null
+        ? chapterNumber >= chapterCount
+        : chapterIndex >= totalChapters - 1
+    ),
+  );
+  const effectiveScrubActual =
+    axisPending && !atConfirmedBookEnd ? null : scrubActual;
+  const pendingBaselineRatio =
+    axisPending && typeof bookProgressPct === "number" && bookProgressPct > 0
+      ? Math.max(0, Math.min(1, bookProgressPct / 100))
+      : null;
+
   // 核心展示百分比：由 scrub 状态驱动（progressStore 路径下 preview 由 Tier 0 DOM 直写，不触发重渲染）
   const activeRatio = progressStore
-    ? (scrubPendingRatio ?? scrubActual?.ratio ?? null)
+    ? (scrubPendingRatio ?? effectiveScrubActual?.ratio ?? pendingBaselineRatio)
     : propScrubState
       ? displayedScrubRatio(propScrubState)
       : fallbackWholeBookPct / 100;
   const activePct = activeRatio !== null ? Math.max(0, Math.min(100, activeRatio * 100)) : 0;
   const activeScale = Number((activePct / 100).toFixed(6));
+  const settledRatioRef = useRef(activePct / 100);
+  settledRatioRef.current = activePct / 100;
 
   useEffect(() => {
     if (!isDragging) {
@@ -792,7 +880,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         applyBarDom(nextPreview);
       } else {
         const currentScrub = progressStore.getScrubUiState();
-        const settledRatio = currentScrub.pending?.ratio ?? currentScrub.actual?.ratio ?? 0;
+        const settledRatio = currentScrub.pending?.ratio ?? settledRatioRef.current;
         applyBarDom(settledRatio);
       }
     });
@@ -806,7 +894,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
     if (contentAxis) {
       const point = contentAxis.locate(rawPct);
       if (point) {
-        const tick = chapterTicks.find((t) => t.spineIndex === point.spineIndex);
+        const tickIdx = tickIndexBySpine.get(point.spineIndex);
+        const tick = tickIdx !== undefined ? chapterTicks[tickIdx] : undefined;
         const title = tick?.title || (point.spineIndex === chapterIndex ? chapterTitle : chapterName(point.spineIndex));
         if (readingMode === "scroll") {
           return {
@@ -828,17 +917,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
       }
     }
 
-    // 回退根据 ticks 计算
-    let targetTick: WhisperFooterChapterTick | undefined;
-    if (chapterTicks.length > 0) {
-      for (let i = chapterTicks.length - 1; i >= 0; i--) {
-        if (pct100 >= chapterTicks[i].positionPct - 0.5) {
-          targetTick = chapterTicks[i];
-          break;
-        }
-      }
-      if (!targetTick) targetTick = chapterTicks[0];
-    }
+    // 回退根据 ticks O(log N) 二分查找
+    const targetTick = findTickForRatio(chapterTicks, rawPct);
     const targetSpine = targetTick?.spineIndex ?? Math.min(Math.max(0, totalChapters - 1), Math.floor(rawPct * Math.max(1, totalChapters)));
     const targetTitle = targetTick?.title || (targetSpine === chapterIndex ? chapterTitle : chapterName(targetSpine));
 
@@ -851,6 +931,31 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
   // 单一提交入口：指针释放或键盘提交
   const commitSeek = (ratio: number) => {
     const clamped = Math.max(0, Math.min(1, ratio));
+    if (axisPending && chapterTicks.length > 0) {
+      const targetTick = findTickForRatio(chapterTicks, clamped);
+      if (targetTick) {
+        if (targetTick.spineIndex !== chapterIndex) {
+          if (onSeekChapter) {
+            onSeekChapter(targetTick.spineIndex);
+            return;
+          }
+        } else {
+          // Staying within the current chapter while contentAxis is still pending:
+          // translate the whole-book ratio into this chapter's tick span instead of
+          // passing a whole-book ratio to chapter-local scrollToRatio.
+          const tickIdx = tickIndexBySpine.get(targetTick.spineIndex);
+          const nextTick = tickIdx !== undefined ? chapterTicks[tickIdx + 1] : undefined;
+          const start = targetTick.startRatio ?? targetTick.positionPct / 100;
+          const end = targetTick.endRatio ?? (nextTick ? nextTick.positionPct / 100 : 1);
+          const span = end - start;
+          const intra = span > 0 ? Math.max(0, Math.min(1, (clamped - start) / span)) : 0;
+          if (onSeekPage && pageCount > 1) {
+            onSeekPage(Math.min(pageCount - 1, Math.max(0, Math.round(intra * (pageCount - 1)))));
+          }
+          return;
+        }
+      }
+    }
     if (onCommitSeek) {
       onCommitSeek(clamped);
       return;
@@ -1170,7 +1275,7 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
 
   const wholeBookLabel = (): string => {
     if (!hasScrubMode) return `${Math.round(fallbackWholeBookPct)}%`;
-    if (scrubActual) return `${labelProgressPct(scrubActual)}%`;
+    if (effectiveScrubActual) return `${labelProgressPct(effectiveScrubActual)}%`;
     if (activeRatio === null) return "…";
     const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
     return `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%`;
@@ -1184,8 +1289,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
         return;
       }
       if (hasScrubMode) {
-        if (scrubActual) {
-          parts.push(t("footer.book", { progress: `${labelProgressPct(scrubActual)}%` }));
+        if (effectiveScrubActual) {
+          parts.push(t("footer.book", { progress: `${labelProgressPct(effectiveScrubActual)}%` }));
         } else if (activeRatio !== null) {
           const atEnd = typeof bookProgressPct === "number" && bookProgressPct >= 100;
           parts.push(t("footer.book", { progress: `${atEnd ? 100 : Math.min(99, Math.round(activeRatio * 100))}%` }));
@@ -1386,8 +1491,8 @@ export const WhisperFooter: React.FC<WhisperFooterProps> = ({
                   </div>
 
                   {/* 章节刻度点（仅展示，点击穿透至 track 由单一 commit 入口提交） */}
-                  {/* 触摸底栏章节过多时刻度挤成一条虚线，只保留填色与滑块。 */}
-                  {!(mobile && chapterTicks.length > 30) && chapterTicks.map((tick) => (
+                  {/* 章节过多时刻度挤成噪点且徒增 DOM 节点，只保留填色与滑块。 */}
+                  {chapterTicks.length > 0 && chapterTicks.length <= (mobile ? MAX_VISIBLE_TICKS_MOBILE : MAX_VISIBLE_TICKS_DESKTOP) && chapterTicks.map((tick) => (
                     <div
                       key={tick.spineIndex}
                       className={`whisper-chapter-tick${tick.spineIndex === chapterIndex ? " current" : ""}`}

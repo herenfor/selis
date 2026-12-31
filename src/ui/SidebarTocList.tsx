@@ -37,7 +37,13 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
   const root = useRef<HTMLDivElement>(null);
   const [heights, setHeights] = useState(() => [...(memory.tocRowHeights ?? [32, 32, 32, 32])]);
   const offsets = useMemo(() => tocOffsets(rows, heights), [rows, heights]);
-  const rowByKey = useMemo(() => new Map(rows.map((row, i) => [row.entry.key, i])), [rows]);
+  const rowByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) {
+      map.set(rows[i].entry.key, i);
+    }
+    return map;
+  }, [rows]);
   const virtual = rows.length > WINDOW_THRESHOLD;
   const [range, setRange] = useState(() => tocWindow(offsets, memory.scrollTop.toc ?? Math.max(0, offsets[rowByKey.get(activeKey ?? "") ?? 0] - 250), 600));
   const rendered = virtual ? (range.start < rows.length ? range : tocWindow(offsets, 0, 600)) : { start: 0, end: rows.length };
@@ -56,6 +62,8 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
     presentLevelsMask |= 1 << Math.min(rows[i].entry.level, 3);
     if (presentLevelsMask === 0b1111) break;
   }
+  const presentLevelsMaskRef = useRef(presentLevelsMask);
+  presentLevelsMaskRef.current = presentLevelsMask;
   const hasUnmeasuredLevel = live && (presentLevelsMask & ~measuredLevelsRef.current) !== 0;
 
   // Rows are single-line. Measure a representative for each existing CSS depth,
@@ -63,6 +71,10 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
   const measureHeights = (force = false): boolean => {
     const list = root.current;
     if (!list) return false;
+    const targetMask = force
+      ? presentLevelsMaskRef.current
+      : (presentLevelsMaskRef.current & ~measuredLevelsRef.current);
+    if (targetMask === 0) return false;
     const prev = heightsRef.current;
     const next = [...prev];
     let seen = 0;
@@ -75,6 +87,7 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
       const css = getComputedStyle(element);
       next[level] = parseFloat(css.height) + (css.boxSizing === "border-box" ? 0 :
         parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) + parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth));
+      if ((seen & targetMask) === targetMask) break;
     }
     measuredLevelsRef.current = force ? seen : (measuredLevelsRef.current | seen);
     if (next.some((height, i) => Math.abs(height - prev[i]) > 0.05)) {
@@ -112,6 +125,8 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
     pane.scrollTop = memory.scrollTop.toc ?? 0;
     measuredLevelsRef.current = 0;
     let frame = 0;
+    let lastPaneWidth = pane.clientWidth;
+    let lastPaneHeight = pane.clientHeight;
     let lastListHeight = -1;
     let lastExpectedTotal = current.current.offsets[current.current.offsets.length - 1] ?? 0;
     const scroll = () => {
@@ -124,7 +139,18 @@ export function SidebarTocList({ rows, activeKey, activeKeys, nested, filtering,
       const expectedTotal = current.current.offsets[current.current.offsets.length - 1] ?? 0;
       for (const entry of entries) {
         if (entry.target === pane) {
-          paneResized = true;
+          const nextWidth = entry.contentRect?.width;
+          const nextHeight = entry.contentRect?.height;
+          if (
+            nextWidth === undefined ||
+            nextHeight === undefined ||
+            Math.abs(nextWidth - lastPaneWidth) >= 0.5 ||
+            Math.abs(nextHeight - lastPaneHeight) >= 0.5
+          ) {
+            paneResized = true;
+            if (nextWidth !== undefined) lastPaneWidth = nextWidth;
+            if (nextHeight !== undefined) lastPaneHeight = nextHeight;
+          }
         } else if (entry.target === list) {
           const height = entry.contentRect.height;
           if (lastListHeight >= 0 && expectedTotal === lastExpectedTotal && Math.abs(height - lastListHeight) >= 1) {

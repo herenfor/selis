@@ -936,13 +936,156 @@ export async function loadBook(bytes: Uint8Array, options: BookOptions = {}): Pr
   return book;
 }
 
+interface BookSpineLookup {
+  spine: Book["spine"];
+  spineLength: number;
+  manifest: Book["manifest"];
+  manifestSize: number;
+  opfPath: string;
+  archiveReferences: Book["archiveReferences"];
+  /** Parallel arrays indexed by spine index; hrefs[i] guards against in-place mutation. */
+  hrefs: Array<string | undefined>;
+  paths: Array<string | undefined>;
+  indexByPath: Map<string, number> | null;
+  opfDir: string;
+}
+
+interface BookTocLookup {
+  toc: Book["toc"];
+  tocLength: number;
+  opfPath: string;
+  archiveReferences: Book["archiveReferences"];
+  /** First non-empty TOC label in pre-order DFS for each normalized target path. */
+  ownLabelByPath: Map<string, string>;
+}
+
+interface BookLookupCache {
+  spine?: BookSpineLookup;
+  toc?: BookTocLookup;
+}
+
+/**
+ * Per-Book derived lookup caches (spine paths, reverse index, TOC own labels).
+ * Books are immutable after load until `disposeBook()` evicts the entry; top-level
+ * reference/length/size/opfPath/archiveReferences changes auto-invalidate, and
+ * `spineItemPath` / `spineIndexForEntryKey` verify cached hrefs to catch in-place
+ * manifest mutations or same-size entry replacements without O(N) scans.
+ */
+const bookLookupCache = new WeakMap<Book, BookLookupCache>();
+
+function getSpineLookup(book: Book): BookSpineLookup {
+  let entry = bookLookupCache.get(book);
+  const cached = entry?.spine;
+  if (
+    cached &&
+    cached.spine === book.spine &&
+    cached.spineLength === book.spine.length &&
+    cached.manifest === book.manifest &&
+    cached.manifestSize === book.manifest.size &&
+    cached.opfPath === book.opfPath &&
+    cached.archiveReferences === book.archiveReferences
+  ) {
+    return cached;
+  }
+  const opfDir = book.opfPath.includes("/")
+    ? book.opfPath.slice(0, book.opfPath.lastIndexOf("/"))
+    : "";
+  const spineLookup: BookSpineLookup = {
+    spine: book.spine,
+    spineLength: book.spine.length,
+    manifest: book.manifest,
+    manifestSize: book.manifest.size,
+    opfPath: book.opfPath,
+    archiveReferences: book.archiveReferences,
+    hrefs: new Array<string | undefined>(book.spine.length),
+    paths: new Array<string | undefined>(book.spine.length),
+    indexByPath: null,
+    opfDir,
+  };
+  if (!entry) {
+    entry = {};
+    bookLookupCache.set(book, entry);
+  }
+  entry.spine = spineLookup;
+  return spineLookup;
+}
+
+function getSpineIndexByPath(book: Book, cache: BookSpineLookup = getSpineLookup(book)): Map<string, number> {
+  if (cache.indexByPath) return cache.indexByPath;
+  const indexByPath = new Map<string, number>();
+  for (let i = 0; i < book.spine.length; i += 1) {
+    const path = spineItemPath(book, i);
+    if (path !== undefined && !indexByPath.has(path)) {
+      indexByPath.set(path, i);
+    }
+  }
+  cache.indexByPath = indexByPath;
+  return indexByPath;
+}
+
+function getTocLookup(book: Book): BookTocLookup {
+  let entry = bookLookupCache.get(book);
+  const cached = entry?.toc;
+  if (
+    cached &&
+    cached.toc === book.toc &&
+    cached.tocLength === book.toc.length &&
+    cached.opfPath === book.opfPath &&
+    cached.archiveReferences === book.archiveReferences
+  ) {
+    return cached;
+  }
+  const ownLabelByPath = new Map<string, string>();
+  const refs = book.archiveReferences;
+  const opfPath = book.opfPath;
+  const walk = (nodes: readonly TocNode[]): void => {
+    for (const node of nodes) {
+      if (node.label) {
+        const path = refs ? refs.resolve(opfPath, node.href).path : splitHref(node.href).path;
+        if (path && !ownLabelByPath.has(path)) ownLabelByPath.set(path, node.label);
+      }
+      if (node.children.length > 0) walk(node.children);
+    }
+  };
+  walk(book.toc);
+  const tocLookup: BookTocLookup = {
+    toc: book.toc,
+    tocLength: book.toc.length,
+    opfPath,
+    archiveReferences: refs,
+    ownLabelByPath,
+  };
+  if (!entry) {
+    entry = {};
+    bookLookupCache.set(book, entry);
+  }
+  entry.toc = tocLookup;
+  return tocLookup;
+}
+
 /** 由 spine 下标取该章在书内的规范化资源路径；越界返回 undefined。 */
 export function spineItemPath(book: Book, index: number): string | undefined {
   const item = book.spine[index];
   if (!item) return undefined;
   const mi = book.manifest.get(item.idref);
-  if (!mi) return undefined;
-  return book.archiveReferences ? book.archiveReferences.resolve(book.opfPath, mi.href).path : resolvePath(book.opfPath, mi.href);
+  if (!mi) {
+    const existing = bookLookupCache.get(book)?.spine;
+    if (existing && existing.hrefs[index] !== undefined) {
+      existing.hrefs[index] = undefined;
+      existing.paths[index] = undefined;
+      existing.indexByPath = null;
+    }
+    return undefined;
+  }
+  const cache = getSpineLookup(book);
+  if (cache.hrefs[index] === mi.href) return cache.paths[index];
+  const resolved = book.archiveReferences
+    ? book.archiveReferences.resolve(book.opfPath, mi.href).path
+    : resolvePath(book.opfPath, mi.href);
+  if (cache.hrefs[index] !== undefined) cache.indexByPath = null;
+  cache.hrefs[index] = mi.href;
+  cache.paths[index] = resolved;
+  return resolved;
 }
 
 /** Navigation reference for a spine item; never pass a raw ZIP key to an href consumer. */
@@ -953,7 +1096,16 @@ export function spineItemHref(book: Book, index: number): string | undefined {
 
 /** Resolve an already-decoded archive identity without interpreting URI punctuation. */
 export function spineIndexForEntryKey(book: Book, path: string): number {
-  return book.spine.findIndex((_item, i) => spineItemPath(book, i) === path);
+  const cache = getSpineLookup(book);
+  const indexByPath = getSpineIndexByPath(book, cache);
+  const candidate = indexByPath.get(path);
+  if (candidate !== undefined) {
+    if (spineItemPath(book, candidate) === path) return candidate;
+    // Reverse map entry went stale from an in-place manifest mutation: rebuild once.
+    cache.indexByPath = null;
+    return getSpineIndexByPath(book, cache).get(path) ?? -1;
+  }
+  return -1;
 }
 
 /** Resolve a navigation href (as distinct from a saved archive identity). */
@@ -962,15 +1114,10 @@ export function spineIndexForPath(book: Book, href: string): number {
   const { path } = splitHref(href);
   if (!path) return -1;
   // 已含 OPF 所在目录前缀的视为根路径，否则按相对 OPF 解析
-  const opfDir = book.opfPath.includes("/")
-    ? book.opfPath.slice(0, book.opfPath.lastIndexOf("/"))
-    : "";
+  const opfDir = getSpineLookup(book).opfDir;
   const rooted = opfDir !== "" && (path === opfDir || path.startsWith(opfDir + "/"));
   const target = rooted ? normalizePath(path) : resolvePath(book.opfPath, path);
-  for (let i = 0; i < book.spine.length; i++) {
-    if (spineItemPath(book, i) === target) return i;
-  }
-  return -1;
+  return spineIndexForEntryKey(book, target);
 }
 
 /** 找 from 之后/之前最近的 linear（正文）章节；找不到返回 -1。 */
@@ -998,27 +1145,27 @@ export function linearChapterTotal(linear: readonly boolean[]): number {
   return n;
 }
 
+/** First TOC label pointing directly at `book.spine[index]` (empty when none). O(1) after first build. */
+export function tocOwnLabelForSpineIndex(book: Book, index: number): string {
+  const path = spineItemPath(book, index);
+  if (!path) return "";
+  const normalized = book.archiveReferences ? path : splitHref(path).path;
+  return getTocLookup(book).ownLabelByPath.get(normalized) ?? "";
+}
+
 /**
  * Contents name for every spine item: the first TOC entry that points into
  * it, else the nearest earlier one (illustrations, split chapter files).
  * "" before the first entry, e.g. the cover and title page.
  */
 export function tocLabelsBySpine(book: Book): string[] {
-  const indexByPath = new Map<string, number>();
-  book.spine.forEach((_item, i) => {
-    const path = spineItemPath(book, i);
-    if (path !== undefined && !indexByPath.has(path)) indexByPath.set(path, i);
-  });
+  const indexByPath = getSpineIndexByPath(book);
+  const ownLabelByPath = getTocLookup(book).ownLabelByPath;
   const own: string[] = new Array(book.spine.length).fill("");
-  const walk = (nodes: TocNode[]) => {
-    for (const node of nodes) {
-      const path = book.archiveReferences ? book.archiveReferences.resolve(book.opfPath, node.href).path : splitHref(node.href).path;
-      const index = node.label && path ? indexByPath.get(path) : undefined;
-      if (index !== undefined && !own[index]) own[index] = node.label;
-      walk(node.children);
-    }
-  };
-  walk(book.toc);
+  for (const [path, label] of ownLabelByPath) {
+    const index = indexByPath.get(path);
+    if (index !== undefined && !own[index]) own[index] = label;
+  }
   let last = "";
   return own.map((label) => (last = label || last));
 }
@@ -1029,6 +1176,7 @@ export function tocLabelsBySpine(book: Book): string[] {
  */
 export function disposeBook(book: Book | null | undefined): void {
   if (!book) return;
+  bookLookupCache.delete(book);
   book.archive?.close();
   for (const res of book.resources.values()) {
     res.data = new Uint8Array(0);

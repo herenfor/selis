@@ -431,18 +431,26 @@ export function captureAnchorAtPoint(
   // text node. It still names a text position; dropping it left the page with
   // no text offset and progress fell back to a page-ratio estimate.
   let boundary: { node: Element; offset: number } | null = null;
-  const modern = caretDoc.caretPositionFromPoint?.(point.x, point.y);
+  let caretElement: Element | null = null;
+  const hasModernCaret = typeof caretDoc.caretPositionFromPoint === "function";
+  const modern = hasModernCaret ? caretDoc.caretPositionFromPoint!(point.x, point.y) : null;
   if (modern && modern.offsetNode.nodeType === 3) {
     textNode = modern.offsetNode as Text;
     rawOffset = modern.offset;
   } else {
-    if (modern && modern.offsetNode.nodeType === 1) boundary = { node: modern.offsetNode as Element, offset: modern.offset };
-    const range = caretDoc.caretRangeFromPoint?.(point.x, point.y);
-    if (range && range.startContainer.nodeType === 3) {
-      textNode = range.startContainer as Text;
-      rawOffset = range.startOffset;
-    } else if (!boundary && range && range.startContainer.nodeType === 1) {
-      boundary = { node: range.startContainer as Element, offset: range.startOffset };
+    if (modern && modern.offsetNode.nodeType === 1) {
+      caretElement = modern.offsetNode as Element;
+      boundary = { node: caretElement, offset: modern.offset };
+    }
+    if (!modern && typeof caretDoc.caretRangeFromPoint === "function") {
+      const range = caretDoc.caretRangeFromPoint(point.x, point.y);
+      if (range && range.startContainer.nodeType === 3) {
+        textNode = range.startContainer as Text;
+        rawOffset = range.startOffset;
+      } else if (!boundary && range && range.startContainer.nodeType === 1) {
+        caretElement = range.startContainer as Element;
+        boundary = { node: caretElement, offset: range.startOffset };
+      }
     }
   }
   // Only a boundary inside one content block: never the viewer, body or document.
@@ -453,7 +461,17 @@ export function captureAnchorAtPoint(
   // Text first; with no text under the point (an image page) the column's
   // media gives a stable identity instead of only its element index.
   const media = textOffset === null ? options.mediaAt?.(point) ?? null : null;
-  const el = textNode?.parentElement ?? (textOffset !== null ? boundary?.node : null) ?? media?.element ?? visibleElementAt(doc, viewer, point);
+  const fallbackHit =
+    textNode?.parentElement ??
+    (textOffset !== null ? boundary?.node : null) ??
+    media?.element ??
+    (caretElement && caretElement !== viewer && caretElement !== doc.body && caretElement !== doc.documentElement
+      ? caretElement
+      : (() => {
+          const hit = typeof doc.elementFromPoint === "function" ? doc.elementFromPoint(point.x, point.y) : null;
+          return hit && hit !== viewer && hit !== doc.body && hit !== doc.documentElement ? hit : null;
+        })());
+  const el = fallbackHit;
   const idx = el ? index.elementIndex(el, viewer) : -1;
   const rect = el ? (el as HTMLElement).getBoundingClientRect() : null;
   if (textOffset === null && idx < 0 && !media) return null;

@@ -998,4 +998,265 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       await dom.dispose();
     }
   });
+
+  it("桌面端超过 60 章隐藏刻度 DOM 节点避免 2,242 节点膨胀，同时二分查找精准展示悬停章名", async () => {
+    vi.useFakeTimers();
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const ticks2242 = Array.from({ length: 2242 }, (_, i) => ({
+      spineIndex: i,
+      title: `第${i + 1}章`,
+      positionPct: Math.round((i / 2241) * 100),
+      startRatio: i / 2242,
+      endRatio: (i + 1) / 2242,
+    }));
+    const ticks60 = ticks2242.slice(0, 60);
+    try {
+      // <= 60 chapters on desktop still renders ticks.
+      const html60 = renderToStaticMarkup(createElement(WhisperFooter, {
+        currentPage: 0,
+        pageCount: 10,
+        readingMode: "paginated",
+        chapterIndex: 0,
+        totalChapters: 60,
+        chapterTicks: ticks60,
+      }));
+      expect(html60.match(/class="whisper-chapter-tick/g)).toHaveLength(60);
+
+      // 2,242 chapters on desktop renders 0 tick DOM nodes.
+      await dom.render(createElement(WhisperFooter, {
+        currentPage: 0,
+        pageCount: 94,
+        readingMode: "paginated",
+        chapterIndex: 3,
+        totalChapters: 2242,
+        chapterTicks: ticks2242,
+      }));
+      expect(dom.container.querySelectorAll(".whisper-chapter-tick")).toHaveLength(0);
+
+      // Hovering 50% on track resolves chapter ~1122 via O(log N) binary search.
+      const footer = dom.container.querySelector("footer") as HTMLElement;
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+      await dom.dispatch(footer, makeMouseCrossingEvent(dom.window, "mouseover", dom.window.document.body));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { clientX: 100, clientY: 702 }));
+      await dom.run(async () => { vi.advanceTimersByTime(16); });
+
+      const tooltip = dom.container.querySelector(".whisper-scrub-tooltip") as HTMLDivElement;
+      expect(tooltip.textContent).toContain("第1122章");
+      expect(tooltip.textContent).toContain("50%");
+    } finally {
+      await dom.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("多章统计未完成（contentAxis=null）时不把章内比例误报为全书 98%，拖拽直接按刻度切章", async () => {
+    const dom = createReactDomHarness();
+    const store = new ReadingProgressStore();
+    const onCommitSeek = vi.fn();
+    const onSeekChapter = vi.fn();
+    const ticks = Array.from({ length: 2242 }, (_, i) => ({
+      spineIndex: i,
+      title: `第${i + 1}章`,
+      positionPct: Math.round((i / 2241) * 100),
+      startRatio: i / 2242,
+      endRatio: (i + 1) / 2242,
+    }));
+    const incompleteCounts = {
+      generation: 1,
+      linear: Array.from({ length: 2242 }, () => true),
+      counts: Array.from({ length: 2242 }, (_, i) => ({
+        value: i === 3 ? 40000 : null,
+        source: i === 3 ? ("measured" as const) : ("unknown" as const),
+      })),
+    };
+    try {
+      store.resetSession(1, { progressPct: 0, chapterLabel: "目录" });
+      store.setChapterState({
+        status: "ready",
+        currentPage: 92,
+        pageCount: 94,
+        empty: false,
+        mode: "paginated",
+      });
+      // Simulate pre-axis chapter-local scrollToRatio settling ratio=0.98 on chapter 3/2242.
+      store.dispatchScrub({ type: "sample", session: 1, actual: { ratio: 0.98, atEnd: false } });
+
+      await dom.render(createElement(WhisperFooter, {
+        readingMode: "paginated",
+        chapterIndex: 3,
+        totalChapters: 2242,
+        linearSpine: incompleteCounts.linear,
+        bookProgressPct: 0,
+        contentAxis: null,
+        chapterCounts: incompleteCounts,
+        chapterTicks: ticks,
+        progressStore: store,
+        progressDisplay: "default",
+        onCommitSeek,
+        onSeekChapter,
+      }));
+
+      const textEl = dom.container.querySelector(".whisper-calm-text") as HTMLElement;
+      expect(textEl.textContent).toContain("本章 93 / 94 页");
+      expect(textEl.textContent).not.toContain("全书 98%");
+      expect(textEl.textContent).toContain("准备进度…");
+
+      // Dragging scrubber to 50% while contentAxis=null routes to chapter ~1121 via onSeekChapter.
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 1, clientX: 100, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 1, clientX: 100, clientY: 702 }));
+      expect(onSeekChapter).toHaveBeenCalledWith(1121);
+      expect(onCommitSeek).not.toHaveBeenCalled();
+
+      // Non-linear spine gap in fallbackWholeBookPct never jumps to 98% on chapter 0.
+      const gapHtml = renderToStaticMarkup(createElement(WhisperFooter, {
+        currentPage: 92,
+        pageCount: 94,
+        readingMode: "paginated",
+        chapterIndex: 0,
+        totalChapters: 10,
+        bookProgressPct: 0,
+        chapterTicks: [
+          { spineIndex: 0, title: "序", positionPct: 0 },
+          { spineIndex: 2, title: "第二章", positionPct: 10 },
+          { spineIndex: 3, title: "第三章", positionPct: 20 },
+        ],
+      }));
+      expect(gapHtml).toContain("全书 10%");
+      expect(gapHtml).not.toContain("全书 99%");
+    } finally {
+      await dom.dispose();
+    }
+  });
+
+  it("axisPending 时在本章刻度区间内拖拽/按键映射到 onSeekPage 且绝不落入章内 scrollToRatio，封面与全错态边界准确", async () => {
+    const dom = createReactDomHarness();
+    const store = new ReadingProgressStore();
+    const onCommitSeek = vi.fn();
+    const onSeekChapter = vi.fn();
+    const onSeekPage = vi.fn();
+    const ticks = Array.from({ length: 10 }, (_, i) => ({
+      spineIndex: i,
+      title: `第${i + 1}章`,
+      positionPct: Math.round((i / 9) * 100),
+      startRatio: i / 10,
+      endRatio: (i + 1) / 10,
+    }));
+    const pendingCounts = {
+      generation: 1,
+      linear: Array.from({ length: 10 }, () => true),
+      counts: Array.from({ length: 10 }, (_, i) => ({
+        value: i === 2 ? 12000 : null,
+        source: i === 2 ? ("measured" as const) : ("unknown" as const),
+      })),
+    };
+    try {
+      store.resetSession(1, { progressPct: 0, chapterLabel: "第3章" });
+      store.setChapterState({
+        status: "ready",
+        currentPage: 0,
+        pageCount: 11,
+        empty: false,
+        mode: "paginated",
+      });
+
+      await dom.render(createElement(WhisperFooter, {
+        readingMode: "paginated",
+        chapterIndex: 2,
+        totalChapters: 10,
+        linearSpine: pendingCounts.linear,
+        bookProgressPct: 0,
+        contentAxis: null,
+        chapterCounts: pendingCounts,
+        chapterTicks: ticks,
+        progressStore: store,
+        progressDisplay: "default",
+        onCommitSeek,
+        onSeekChapter,
+        onSeekPage,
+      }));
+
+      // Chapter 2 spans [0.2, 0.3]; releasing at 0.25 (clientX=50 on 200px track) => intra 0.5 => page 5 of 0..10.
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      dom.rect(track, { left: 0, top: 700, width: 200, height: 4 });
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 1, clientX: 50, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 1, clientX: 50, clientY: 702 }));
+      expect(onSeekPage).toHaveBeenCalledExactlyOnceWith(5);
+      expect(onSeekChapter).not.toHaveBeenCalled();
+      expect(onCommitSeek).not.toHaveBeenCalled();
+
+      // Even without onSeekPage, staying in current chapter during axisPending never falls through to onCommitSeek.
+      onSeekPage.mockClear();
+      await dom.render(createElement(WhisperFooter, {
+        readingMode: "paginated",
+        chapterIndex: 2,
+        totalChapters: 10,
+        linearSpine: pendingCounts.linear,
+        bookProgressPct: 0,
+        contentAxis: null,
+        chapterCounts: pendingCounts,
+        chapterTicks: ticks,
+        progressStore: store,
+        progressDisplay: "default",
+        onCommitSeek,
+        onSeekChapter,
+      }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 2, clientX: 50, clientY: 702 }));
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 2, clientX: 50, clientY: 702 }));
+      expect(onCommitSeek).not.toHaveBeenCalled();
+
+      // Leading linear="no" cover at spineIndex=0 must NOT treat atEnd=true as 100% of the whole book.
+      store.dispatchScrub({ type: "sample", session: 1, actual: { ratio: 1, atEnd: true } });
+      await dom.render(createElement(WhisperFooter, {
+        readingMode: "paginated",
+        chapterIndex: 0,
+        totalChapters: 10,
+        linearSpine: [false, true, true, true, true, true, true, true, true, true],
+        bookProgressPct: 0,
+        contentAxis: null,
+        chapterCounts: {
+          generation: 1,
+          linear: [false, true, true, true, true, true, true, true, true, true],
+          counts: Array.from({ length: 10 }, () => ({ value: null, source: "unknown" as const })),
+        },
+        chapterTicks: ticks.slice(1),
+        progressStore: store,
+        progressDisplay: "default",
+      }));
+      const coverText = (dom.container.querySelector(".whisper-calm-text") as HTMLElement).textContent ?? "";
+      expect(coverText).not.toContain("100%");
+      expect(coverText).toContain("准备进度…");
+
+      // Once all linear chapters have settled (no "unknown", even with one "error"), axisPending turns false
+      // so the footer never stays stuck on "准备进度…" forever.
+      store.dispatchScrub({ type: "sample", session: 1, actual: { ratio: 0.4, atEnd: false } });
+      await dom.render(createElement(WhisperFooter, {
+        readingMode: "paginated",
+        chapterIndex: 4,
+        totalChapters: 10,
+        linearSpine: pendingCounts.linear,
+        bookProgressPct: 40,
+        contentAxis: null,
+        chapterCounts: {
+          generation: 1,
+          linear: pendingCounts.linear,
+          counts: Array.from({ length: 10 }, (_, i) => (
+            i === 9
+              ? { value: null, source: "error" as const }
+              : { value: 1000, source: "estimated" as const }
+          )),
+        },
+        chapterTicks: ticks,
+        progressStore: store,
+        progressDisplay: "default",
+      }));
+      const settledText = (dom.container.querySelector(".whisper-calm-text") as HTMLElement).textContent ?? "";
+      expect(settledText).toContain("全书 40%");
+      expect(settledText).not.toContain("准备进度…");
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

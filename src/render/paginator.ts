@@ -6,6 +6,7 @@ import { axisClientRect as resolveAxisClientRect, axisContentOrigin as resolveAx
 import type { PageProgression } from "./pagedDirection";
 import { createPercentageSpacingSession } from "./percentageSpacing";
 import { createFloatWidthSession, createTrailingFloatSession } from "./floatCompensation";
+import { createListMarkerCompatSession } from "./listMarkerCompat";
 import { restoreInlineStyleProperty, snapshotInlineStyleProperty } from "./inlineStyleSnapshot";
 import type { InlineStyleValue } from "./inlineStyleSnapshot";
 import { sanitizeChapter, VIEWER_ID } from "./sanitize";
@@ -28,14 +29,15 @@ import { VisibilityGate } from "./displayGate";
 import { PagedScrollGuard, resetRootScrollOffsets } from "./selectionGuard";
 import type { TtsChapterTextMap } from "./ttsChapterMap";
 import type { TtsReadOptions, TtsSpokenReplacement } from "../core/tts/types";
-import type { NoteHighlightGroup } from "./noteHighlights";
+import { buildNoteHighlightCss, writeNoteHighlightStyle, type NoteHighlightGroup } from "./noteHighlights";
 import { createBackdropCompatibilitySession } from "./backdropCompatibility";
 import { clampMinDimensionCss, mediaFitCssSize, planBlockWidthFit, planMediaFit, planTableWidth, resolveAvailableInlineWidth, tableFitCssWidth, tableFitsInlineBounds } from "./contentFit";
 import type { InlineContentBounds } from "./contentFit";
 import { adaptNavigationAnchor } from "./navigationAnchor";
 import type { PersistedNavigationAnchor } from "./navigationAnchor";
-import { createReaderTheme } from "./readerTheme";
+import { buildThemeCss, createReaderTheme, getAuthorSafeBackgroundColor } from "./readerTheme";
 import type { ReaderThemeController } from "./readerTheme";
+import { isDarkReaderTheme } from "../config/readerPalette";
 import { FootnoteHoverGate } from "./footnoteHoverGate";
 import { waitForDoubleRaf, waitForFontsReady } from "./asyncWait";
 import { isLayoutResourceLoad } from "./resourceLoadReflow";
@@ -71,7 +73,6 @@ import type { PlainTapInfo, PlainTapPoint } from "./plainTap";
 import { calibrateHorizontalColumnGeometry, clientXToColumnX, columnForContentPoint, commitSpreadPosition, createSpreadGeometry, createSpreadLayout, bookmarkPageFrames, laneForColumn, occupiedColumns, spreadForColumn, spreadStart, visibleColumnInterval, visibleLeafRange } from "./pagedSpread";
 import type { BookmarkPageFrame, PagedViewportPort, SpreadGeometry, SpreadLayout, SpreadLeafSlot } from "./pagedSpread";
 import { DomCloneOverlayDeclinedError } from "./pageOverlay";
-import { hasAuthoredCssProperty } from "./cssRewrite";
 import {
   preparePageBackground, releasePageBackgroundSlot,
   resolveStationarySpreadOrigin,
@@ -89,7 +90,7 @@ import { VerticalPageGaps } from "./vertical/pageGaps";
 import { installChapterMediaPlayback } from "./mediaPlayback";
 import type { ChapterMediaPlayback, MediaPlaybackText } from "./mediaPlayback";
 import type { InteractionIdleGate } from "../features/reader-runtime/interactionIdleGate";
-import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, HORIZONTAL_SIZING_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, styleHasPercentageHorizontalMargin, hasAuthoredInlineHorizontalMargin, ruleHasHorizontalMargin, ruleHasHorizontalSizing, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
+import { DEFAULT_READER_END_TEXT, INITIAL_RENDER_GATE_TIMEOUT_MS, SPREAD_AREA_ROOT_STYLE_PROPERTIES, isChapterMeasurementCurrent, cloneSearchOccurrence, cloneExactTextHits, cloneDisplayTarget, visibleSamplePoints, captureAnchorAtPoint, verticalAnchorPoints, captureFirstAnchor, captureVisibleAnchor, hasModernReadingAnchor, hasSemanticRestoreTarget, resolveRestoredPage, columnToView, fragmentOffsetCache, getFragmentNavigation, syncFragmentHash, getBorderBoxWidth, hasPercentageHorizontalMargin, hasAuthoredHorizontalMargin, hasAuthoredSizingIntent, shouldApplyBookMarginCompensation, isMeaningfulHorizontalMargin, shouldProbeAuthoredHorizontalMargin, hasComputedPercentageHorizontalMargin, resolvedMarginKind, planAutoBlockBox, resolveBlockContainingContentWidth, readComputedHorizontalMarginSpecifiedValues, getActiveCssCondition, getAuthoredPercentageWidth, getPercentageFloatGroupMembers, getSafePercentageFloatGroupMembers, getPercentageFloatGroupTargetWidths, isPercentageFloatGroupGeometryValid, hasPercentageHorizontalMarginInRules, isPercentageMarginLayout, planColumnIndentMargins, shouldKeepContainingBlockMarginsWhenBaseWouldOverflow, isSymmetricHorizontalMargin, getReaderTopUaSymmetricInsetMaxWidth, isAutoLikeHorizontalMargin, shouldKeepSymmetricMarginsCentered, shouldKeepCenteredAuthorMargins, getReaderTopFloatLayoutMargins, getReaderAutoBlockInsets, getReaderTopFloatContainmentMargins, shouldRestoreReaderTopAutoMargin, createAutoMarginBatch, isAuthorFullWidthValue, hasAuthoredFullWidthIntentInRules, hasAuthorMediaBreakoutIntent, isInsideAny, horizontalPaddingBorder, writeContentFitStyles, restoreContentFitStyles, hasTrailingManualPaddingWhitespace, hasVisibleInlineBox, shouldApplyInlineBoxOverflowFix } from "./paginator/helpers";
 import type { ReaderEndText, SpreadAreaSnapshot, ChapterState, ChapterMeasurementToken, FootnotePayload, ReaderNoteForPaginator, SelectionContextPayload, ImageActivationPayload, LoadOptions, RestoreReportTicket, RestoreReportResult, WithinChapterNavigationOptions, ReadingAnchor, ExternalScrollAdapter, ReadingAnchorAndContentY, MediaReadingAnchor, MediaAnchorAndContentY, ResolvedContentFraction, PreciseNavigationRequest, SearchHighlightTarget, PendingPreciseNavigation, VisibleSamplePoint, AnchorSampleOptions, VisibleMediaSample, PreciseNavigationStatus, ResolvedAnchorColumn, BookmarkPlacementInput, FragmentNavigation, AuthoredHorizontalMarginResult, AuthoredSizingIntentResult, BoxSizing, PercentageFloatGroupEntry, PercentageFloatGroupRect, ReaderTopUaSymmetricInsetInput, CenteredAuthorMarginInput, ReaderTopFloatContainmentInput, ReaderTopFloatLayoutInput, ReaderTopAutoMarginRestoreInput, AutoMarginFix, ContentFitWrite, ContentFitFix, CenteredTitleCandidate, CenteredTitleFix, ChapterPaginatorOptions } from "./paginator/helpers";
 
 
@@ -211,6 +212,19 @@ import {
   wakePaginatorBackgroundGateWaiters,
   type SettingsAndDiagnosticsHost,
 } from "./paginator/settingsAndDiagnostics";
+import {
+  buildBookMarginRuleIndex,
+  buildLeafInlineSkipMatcher,
+  buildSimpleBlockSkipMatcher,
+  documentMayHaveBackgroundImage,
+  documentMayHaveFitContent,
+  documentMayHaveRightTextAlign,
+  readSimpleRootPaddingBox,
+  rootMayNeedPercentagePadding,
+  trailingTextForOverflowProbe,
+  UA_HORIZONTAL_MARGIN_TAGS,
+  viewerHasNonWhitespaceText,
+} from "./paginator/cssFastPaths";
 
 /** 当前章位置的一次同步读数：页号、锚点与书签文字出自同一屏，不拼接旧采样。anchorText 仅在 withText 时计算。 */
 export interface ReaderPositionSnapshot {
@@ -224,468 +238,6 @@ export interface ReaderPositionSnapshot {
 function ensurePagedScrollGuard(host: object): PagedScrollGuard {
   const slot = host as { scrollGuardState?: PagedScrollGuard };
   return (slot.scrollGuardState ??= new PagedScrollGuard());
-}
-
-const LEAF_INLINE_TAGS = new Set([
-  "a", "span", "em", "strong", "b", "i", "u", "small", "sup", "sub",
-  "code", "cite", "q", "abbr", "mark", "time", "s", "del", "ins",
-]);
-
-interface CssRuleLikeForScan {
-  readonly type?: number;
-  readonly selectorText?: string;
-  readonly style?: CSSStyleDeclaration;
-  readonly cssRules?: ArrayLike<CSSRule>;
-  readonly styleSheet?: CSSStyleSheet | null;
-  readonly cssText?: string;
-  readonly conditionText?: string;
-  readonly media?: { readonly mediaText?: string };
-}
-
-interface BookMarginRuleIndex {
-  hasPercentageMarginInRules(el: Element): boolean | undefined;
-  hasAuthoredHorizontalMargin(el: HTMLElement): AuthoredHorizontalMarginResult;
-  hasAuthoredSizingIntent(el: HTMLElement): AuthoredSizingIntentResult;
-  hasAuthorFullWidthIntent(el: HTMLElement): boolean;
-}
-
-/**
- * Walk `doc.styleSheets` ONCE per `applyBookMargins()` call and index only the
- * selectors declaring horizontal margins, sizing, or full-width intent, turning
- * O(elements × rules) CSSOM walks into O(rules + elements × matched_subset).
- */
-function buildBookMarginRuleIndex(doc: Document): BookMarginRuleIndex {
-  const win = doc.defaultView;
-  const pctMarginSelectors: string[] = [];
-  let pctMarginUnknown = false;
-
-  const authoredMarginSelectors: string[] = [];
-  let authoredMarginUnknown = false;
-
-  const authorSizingSelectors: string[] = [];
-  const readerSizingSelectors: string[] = [];
-  let sizingUnknown = false;
-
-  const fullWidthSelectors: string[] = [];
-  let fullWidthUnknown = false;
-
-  const fullWidthCondition = (rule: CSSRule): boolean | undefined => {
-    const conditional = rule as CSSRule & {
-      conditionText?: string;
-      media?: { mediaText?: string };
-    };
-    if (rule.type === 4) {
-      const query = conditional.media?.mediaText;
-      if (!query || !win || typeof win.matchMedia !== "function") return undefined;
-      try {
-        return win.matchMedia(query).matches;
-      } catch {
-        return undefined;
-      }
-    }
-    if (rule.type === 12) {
-      const query = conditional.conditionText;
-      const css = (win as (Window & { CSS?: { supports?: (condition: string) => boolean } }) | null)?.CSS;
-      if (!query || typeof css?.supports !== "function") return undefined;
-      try {
-        return css.supports(query);
-      } catch {
-        return undefined;
-      }
-    }
-    return true;
-  };
-
-  const walkPct = (rules: CSSRuleList): void => {
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i];
-      const styleRule = rule as CSSStyleRule;
-      if (typeof styleRule.selectorText === "string" && styleRule.selectorText && styleRule.style) {
-        if (styleHasPercentageHorizontalMargin(styleRule.style)) {
-          pctMarginSelectors.push(styleRule.selectorText);
-        }
-      }
-      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
-      try {
-        if (nested.cssRules) walkPct(nested.cssRules);
-      } catch {
-        // Matches hasPercentageHorizontalMarginInRules: nested error is non-fatal when outer sheet is readable.
-      }
-    }
-  };
-
-  const walkActive = (rules: CSSRuleList, readerSheet: boolean): void => {
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i];
-      const active = getActiveCssCondition(rule, win);
-      if (active === false) continue;
-      if (active === undefined) {
-        authoredMarginUnknown = true;
-        if (rule.type !== 7) sizingUnknown = true;
-        continue;
-      }
-      if (rule.type === 1) {
-        const styleRule = rule as CSSStyleRule;
-        const selector = styleRule.selectorText ?? "";
-        if (selector && styleRule.style) {
-          if (ruleHasHorizontalMargin(styleRule.style)) {
-            authoredMarginSelectors.push(selector);
-          }
-          if (ruleHasHorizontalSizing(styleRule.style)) {
-            const isDefaultL3MaxWidth =
-              readerSheet &&
-              selector.includes("#epub-viewer") &&
-              selector.includes(".reader-top") &&
-              styleRule.style.getPropertyValue("width").trim() === "" &&
-              styleRule.style.getPropertyValue("min-width").trim() === "" &&
-              styleRule.style.getPropertyValue("max-width").trim() === `${TEXT_MEASURE.maxEm}rem`;
-            if (!isDefaultL3MaxWidth) {
-              if (readerSheet) readerSizingSelectors.push(selector);
-              else authorSizingSelectors.push(selector);
-            }
-          }
-        }
-      }
-      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
-      try {
-        if (nested.cssRules) walkActive(nested.cssRules, readerSheet);
-      } catch {
-        authoredMarginUnknown = true;
-        sizingUnknown = true;
-      }
-    }
-  };
-
-  const walkFullWidth = (rules: CSSRuleList): void => {
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i];
-      const active = fullWidthCondition(rule);
-      if (active === false) continue;
-      if (active === undefined) {
-        fullWidthUnknown = true;
-        continue;
-      }
-      const styleRule = rule as CSSStyleRule;
-      if (typeof styleRule.selectorText === "string" && styleRule.selectorText && styleRule.style) {
-        if (
-          (["width", "max-width", "min-width"] as const).some((property) =>
-            isAuthorFullWidthValue(styleRule.style.getPropertyValue(property), property),
-          )
-        ) {
-          fullWidthSelectors.push(styleRule.selectorText);
-        }
-      }
-      const nested = rule as CSSRule & { cssRules?: CSSRuleList };
-      try {
-        if (nested.cssRules) walkFullWidth(nested.cssRules);
-      } catch {
-        fullWidthUnknown = true;
-      }
-    }
-  };
-
-  for (const sheet of Array.from(doc.styleSheets ?? [])) {
-    const owner = sheet.ownerNode as Element | null;
-    const readerSheet =
-      owner?.hasAttribute?.("data-reader") || owner?.getAttribute?.("data-reader") != null;
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      pctMarginUnknown = true;
-      authoredMarginUnknown = true;
-      sizingUnknown = true;
-      if (!readerSheet) fullWidthUnknown = true;
-      continue;
-    }
-    walkPct(rules);
-    walkActive(rules, readerSheet);
-    if (!readerSheet) walkFullWidth(rules);
-  }
-
-  return {
-    hasPercentageMarginInRules(el: Element): boolean | undefined {
-      for (let i = 0; i < pctMarginSelectors.length; i++) {
-        try {
-          if (el.matches(pctMarginSelectors[i])) return true;
-        } catch {
-          // Complex/pseudo selector mismatch is ignored.
-        }
-      }
-      return pctMarginUnknown ? undefined : false;
-    },
-    hasAuthoredHorizontalMargin(el: HTMLElement): AuthoredHorizontalMarginResult {
-      if (hasAuthoredInlineHorizontalMargin(el)) return true;
-      let unknown = authoredMarginUnknown;
-      for (let i = 0; i < authoredMarginSelectors.length; i++) {
-        try {
-          if (el.matches(authoredMarginSelectors[i])) return true;
-        } catch {
-          unknown = true;
-        }
-      }
-      return unknown ? undefined : false;
-    },
-    hasAuthoredSizingIntent(el: HTMLElement): AuthoredSizingIntentResult {
-      const inlineStyle = el.getAttribute("style") ?? "";
-      if (HORIZONTAL_SIZING_PROPERTIES.some((property) => hasAuthoredCssProperty(inlineStyle, property))) {
-        return true;
-      }
-      if (el.hasAttribute("width")) return true;
-      let unknown = sizingUnknown;
-      for (let i = 0; i < authorSizingSelectors.length; i++) {
-        try {
-          if (el.matches(authorSizingSelectors[i])) return true;
-        } catch {
-          unknown = true;
-        }
-      }
-      for (let i = 0; i < readerSizingSelectors.length; i++) {
-        try {
-          if (el.matches(readerSizingSelectors[i])) unknown = true;
-        } catch {
-          unknown = true;
-        }
-      }
-      return unknown ? undefined : false;
-    },
-    hasAuthorFullWidthIntent(el: HTMLElement): boolean {
-      const inline = el.style;
-      if (
-        (["width", "max-width", "min-width"] as const).some((property) =>
-          isAuthorFullWidthValue(inline.getPropertyValue(property), property),
-        )
-      ) {
-        return true;
-      }
-      for (let i = 0; i < fullWidthSelectors.length; i++) {
-        try {
-          if (el.matches(fullWidthSelectors[i])) return true;
-        } catch {
-          // ignore
-        }
-      }
-      return fullWidthUnknown;
-    },
-  };
-}
-
-function hasUnindexedAuthorStylesheets(doc: Document): boolean {
-  const sheets = doc.styleSheets;
-  if (!sheets) return true;
-  if (sheets.length > 0) return false;
-  if (typeof doc.getElementsByTagName !== "function") return false;
-  return doc.getElementsByTagName("style").length > 0 || doc.getElementsByTagName("link").length > 0;
-}
-
-function scanStylesheetsForRule(
-  doc: Document,
-  predicate: (rule: CssRuleLikeForScan, readerSheet: boolean) => boolean,
-  skipReaderSheets = false,
-): boolean {
-  const sheets = doc.styleSheets;
-  if (!sheets || hasUnindexedAuthorStylesheets(doc)) return true;
-  const visited = new Set<CSSStyleSheet>();
-  const walk = (rules: ArrayLike<CSSRule>, readerSheet: boolean): boolean => {
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i] as CssRuleLikeForScan | null;
-      if (!rule) continue;
-      if ("styleSheet" in rule || rule.type === 3) {
-        let imported: CSSStyleSheet | null | undefined;
-        try {
-          imported = rule.styleSheet;
-        } catch {
-          return true;
-        }
-        if (!imported) return true;
-        if (!visited.has(imported)) {
-          visited.add(imported);
-          try {
-            if (imported.cssRules && walk(imported.cssRules, readerSheet)) return true;
-          } catch {
-            return true;
-          }
-        }
-        continue;
-      }
-      if (predicate(rule, readerSheet)) return true;
-      if (rule.cssRules && rule.cssRules.length > 0 && walk(rule.cssRules, readerSheet)) return true;
-    }
-    return false;
-  };
-  for (let i = 0; i < sheets.length; i++) {
-    const sheet = sheets[i];
-    if (!sheet || visited.has(sheet)) continue;
-    visited.add(sheet);
-    const owner = sheet.ownerNode as Element | null;
-    const marker = owner?.getAttribute?.("data-reader");
-    const isReaderSheet = Boolean(owner?.hasAttribute?.("data-reader") || marker != null);
-    if (skipReaderSheets && isReaderSheet && marker !== "user-css") continue;
-    try {
-      if (sheet.cssRules && walk(sheet.cssRules, isReaderSheet)) return true;
-    } catch {
-      return true;
-    }
-  }
-  return false;
-}
-
-function documentMayHaveFitContent(doc: Document, viewer: HTMLElement): boolean {
-  if (!doc.styleSheets || typeof viewer.querySelector !== "function") return true;
-  try {
-    if (viewer.querySelector('[style*="fit-content" i]')) return true;
-  } catch {
-    try {
-      if (viewer.querySelector('[style*="fit-content"]')) return true;
-    } catch {
-      return true;
-    }
-  }
-  return scanStylesheetsForRule(doc, (rule) => {
-    if (!rule.style) return false;
-    const mw = typeof rule.style.getPropertyValue === "function" ? rule.style.getPropertyValue("max-width") : "";
-    if (mw.includes("fit-content")) return true;
-    return typeof rule.cssText === "string" && rule.cssText.includes("fit-content");
-  });
-}
-
-function documentMayHaveBackgroundImage(doc: Document, viewer: HTMLElement): boolean {
-  if (!doc.styleSheets || typeof viewer.querySelector !== "function") return true;
-  try {
-    if (viewer.querySelector('[style*="background" i]')) return true;
-  } catch {
-    try {
-      if (viewer.querySelector('[style*="background"]')) return true;
-    } catch {
-      return true;
-    }
-  }
-  return scanStylesheetsForRule(
-    doc,
-    (rule) => {
-      if (!rule.style || typeof rule.style.getPropertyValue !== "function") return false;
-      const bgImg = rule.style.getPropertyValue("background-image").trim().toLowerCase();
-      if (bgImg && bgImg !== "none") return true;
-      const bg = rule.style.getPropertyValue("background").trim().toLowerCase();
-      return bg.includes("url(") || bg.includes("gradient(");
-    },
-    true,
-  );
-}
-
-/**
- * Build a fast leaf-inline skip predicate for `applyContainedBlockWidth`:
- * childless inline tags (`<a>`, `<span>`, etc.) without inline styles can never
- * become block/overflowing boxes unless a stylesheet rule sets display/width/min-width on them.
- */
-function buildLeafInlineSkipMatcher(doc: Document): (el: HTMLElement) => boolean {
-  const sheets = doc.styleSheets;
-  if (!sheets || hasUnindexedAuthorStylesheets(doc)) return () => false;
-  const selectors: string[] = [];
-  let unknown = false;
-  const visited = new Set<CSSStyleSheet>();
-  const walk = (rules: ArrayLike<CSSRule>): void => {
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i] as CssRuleLikeForScan | null;
-      if (!rule) continue;
-      if ("styleSheet" in rule || rule.type === 3) {
-        let imported: CSSStyleSheet | null | undefined;
-        try {
-          imported = rule.styleSheet;
-        } catch {
-          unknown = true;
-          return;
-        }
-        if (!imported) {
-          unknown = true;
-          return;
-        }
-        if (!visited.has(imported)) {
-          visited.add(imported);
-          try {
-            if (imported.cssRules) walk(imported.cssRules);
-          } catch {
-            unknown = true;
-            return;
-          }
-        }
-        continue;
-      }
-      if (typeof rule.selectorText === "string" && rule.selectorText && rule.style && typeof rule.style.getPropertyValue === "function") {
-        const display = rule.style.getPropertyValue("display").trim().toLowerCase();
-        const width = rule.style.getPropertyValue("width").trim();
-        const minWidth = rule.style.getPropertyValue("min-width").trim();
-        if ((display && display !== "inline") || width !== "" || minWidth !== "") {
-          selectors.push(rule.selectorText);
-        }
-      }
-      if (rule.cssRules && rule.cssRules.length > 0) walk(rule.cssRules);
-      if (unknown) return;
-    }
-  };
-  for (let i = 0; i < sheets.length; i++) {
-    const sheet = sheets[i];
-    if (!sheet || visited.has(sheet)) continue;
-    visited.add(sheet);
-    const owner = sheet.ownerNode as Element | null;
-    const marker = owner?.getAttribute?.("data-reader");
-    if (marker && marker !== "user-css") continue;
-    try {
-      if (sheet.cssRules) walk(sheet.cssRules);
-    } catch {
-      unknown = true;
-      break;
-    }
-    if (unknown) break;
-  }
-  if (unknown) return () => false;
-  if (selectors.length === 0) {
-    return (el: HTMLElement) =>
-      LEAF_INLINE_TAGS.has(el.localName) &&
-      (el.childElementCount ?? el.children?.length ?? 0) === 0 &&
-      !el.hasAttribute?.("style") &&
-      !el.hasAttribute?.("width");
-  }
-  const combined = selectors.join(",");
-  let combinedWorks: boolean | null = null;
-  return (el: HTMLElement): boolean => {
-    if (
-      !LEAF_INLINE_TAGS.has(el.localName) ||
-      (el.childElementCount ?? el.children?.length ?? 0) > 0 ||
-      el.hasAttribute?.("style") ||
-      el.hasAttribute?.("width")
-    ) {
-      return false;
-    }
-    if (typeof el.matches !== "function") return false;
-    if (combinedWorks !== false) {
-      try {
-        const hit = el.matches(combined);
-        combinedWorks = true;
-        return !hit;
-      } catch {
-        combinedWorks = false;
-      }
-    }
-    for (let i = 0; i < selectors.length; i++) {
-      try {
-        if (el.matches(selectors[i])) return false;
-      } catch {
-        return false;
-      }
-    }
-    return true;
-  };
-}
-
-function trailingTextForOverflowProbe(el: HTMLElement): string {
-  const childNodes = el.childNodes;
-  if (!childNodes) return el.textContent ?? "";
-  if (childNodes.length === 1 && childNodes[0]?.nodeType === 3) {
-    const data = (childNodes[0] as Text).data ?? "";
-    return data.length > 64 ? data.slice(-64) : data;
-  }
-  return el.textContent ?? "";
 }
 
 let nextCurlSourceId = 0;
@@ -938,6 +490,8 @@ export class ChapterPaginator {
   }> = [];
   /** 末尾媒体 float 的 margin-top 收缩会话；每轮测量前恢复。 */
   private trailingFloatSession = createTrailingFloatSession();
+  /** 多栏分页 `list-style-position: outside` 溢出保护会话；每轮测量/清理前恢复。 */
+  private listMarkerCompatSession = createListMarkerCompatSession();
   /** 行尾悬挂空白导致越过 computed-right 包含块的可见行内盒写回。 */
   private inlineBoxFixes: Array<{
     el: HTMLElement;
@@ -1993,15 +1547,8 @@ export class ChapterPaginator {
       this.displayGate.hold(seq);
       this.emit({ status: "measuring" });
       this.themeController?.dispose();
-      try {
-        this.themeController = createReaderTheme({
-          doc,
-          theme: this.settings.theme,
-          userOwnsColor: this.userOwnsColorForDocument(doc),
-        });
-      } catch {
-        this.themeController = null;
-      }
+      this.themeController = null;
+      this.ensureThemeControllerForDocument(doc);
       doc.addEventListener("load", this.imgHandler, true);
       // 拦截书内链接：防止 iframe 自身导航导致内容丢失
       doc.addEventListener("click", this.linkHandler, true);
@@ -2021,11 +1568,24 @@ export class ChapterPaginator {
       // 原生菜单只放行文本编辑区域；只有有效正文选区才回调阅读器 UI。
       doc.addEventListener("contextmenu", this.contextMenuHandler);
       doc.addEventListener("selectionchange", this.selectionChangeHandler);
+      // Pre-apply inside markers on huge overflowing <ol> lists before the
+      // document's first UpdateLayoutTree (triggered by preparePageBackground /
+      // measure), avoiding a second full-subtree style recalc right before
+      // multicol layout. Verified (and reverted if unnecessary) in measure().
+      this.listMarkerCompatSession?.preApply(doc, viewer, {
+        scrollMode: this.scrollMode,
+        fixedLayout: this.fixedLayout,
+      });
       void Promise.all([this.prepareChapterForDisplay(seq, atEnd), preparePageBackground(doc)])
         .then(([prepared]) => {
           if (!prepared || seq !== this.loadSeq || this.disposed) {
             if (seq === this.loadSeq && this.disposed === false) this.finishDisplayReady(seq, false);
             return;
+          }
+          // Re-check lazy theme materialization right before revealing the
+          // iframe in case updateTheme() mutated settings.theme while measuring.
+          if (this.ensureThemeControllerForDocument(doc)) {
+            this.invalidateSnapshot();
           }
           // 先解除显示门，再通知 UI 消费加载期输入；这样缓冲翻页不会在
           // 锚点/章末定位之前执行，也不会依赖中途的 ready 状态事件。
@@ -2173,7 +1733,8 @@ export class ChapterPaginator {
       if (!(await this.waitForBackgroundDomPermission(seq))) return false;
       this.displayGate.hold(seq);
     }
-    const ready = await this.recompute(true, seq, { contentFitFresh });
+    const hasEntryJump = Boolean(this.pendingPrecise || this.pendingAnchor || (atEnd && !this.scrollMode));
+    const ready = await this.recompute(true, seq, { contentFitFresh, skipInitialAnchor: hasEntryJump });
     if (!ready || seq !== this.loadSeq || this.disposed) return false;
 
     // Exact search/note targets must be resolved before the display gate is
@@ -2191,6 +1752,7 @@ export class ChapterPaginator {
     if (!this.pageMotion?.driver.active) this.syncExpectedPagedScroll();
     if (!this.livePreview) this.prepareMotion();
     if (atEnd && !this.scrollMode) this.flushReadingAnchor();
+    if (hasEntryJump && !this.scrollMode && !this.anchor) this.captureAnchor();
     return true;
   }
 
@@ -2288,6 +1850,14 @@ export class ChapterPaginator {
     this.restoreFitContentFix();
     this.floatWidthSession.restore();
     this.trailingFloatSession.restore();
+    if (this.scrollMode || this.fixedLayout) {
+      this.listMarkerCompatSession?.restore();
+    } else {
+      this.listMarkerCompatSession?.preApply(doc, viewer, {
+        scrollMode: this.scrollMode,
+        fixedLayout: this.fixedLayout,
+      });
+    }
     this.percentageSpacingSession.restore();
     this.verticalMode = basicVerticalMode(win?.getComputedStyle(viewer).writingMode ?? "", this.fixedLayout, this.scrollMode);
     if (this.verticalMode) this.textIndex = null;
@@ -2297,10 +1867,9 @@ export class ChapterPaginator {
       doc,
       viewer,
       TEXT_MEASURE.maxEm * this.settings.fontSizePx,
-      !this.verticalMode,
+      !this.verticalMode && rootMayNeedPercentagePadding(doc),
     );
     const parent = viewer.parentElement;
-    const parentCs = parent && doc.defaultView ? doc.defaultView.getComputedStyle(parent) : null;
     const dpr =
       win?.devicePixelRatio && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0
         ? win.devicePixelRatio
@@ -2321,25 +1890,40 @@ export class ChapterPaginator {
       }
       return cw;
     };
-    const baseW =
-      readPreciseClientWidth(parent, parentCs) ||
-      readPreciseClientWidth(this.iframe, null) ||
-      readPreciseClientWidth(viewer, null);
+    // When html/body use standard 100% border-box geometry with pixel padding,
+    // read viewport dimensions from the host iframe instead of forcing an
+    // un-paginated full-document layout inside the iframe before multicol setup.
+    const fastBodyBox =
+      !this.verticalMode &&
+      parent === doc.body &&
+      measuredWidth > 0 &&
+      measuredHeight > 0 &&
+      readSimpleRootPaddingBox(doc.documentElement, false) !== null
+        ? readSimpleRootPaddingBox(parent, true)
+        : null;
+    const parentCs =
+      fastBodyBox === null && parent && doc.defaultView ? doc.defaultView.getComputedStyle(parent) : null;
+    const iframeCs = fastBodyBox
+      ? (this.iframe.ownerDocument?.defaultView?.getComputedStyle?.(this.iframe) ?? null)
+      : null;
+    const parentPadLeft = fastBodyBox ? fastBodyBox.padLeft : (parseFloat(parentCs?.paddingLeft ?? "") || 0);
+    const parentPadRight = fastBodyBox ? fastBodyBox.padRight : (parseFloat(parentCs?.paddingRight ?? "") || 0);
+    const parentPadTop = fastBodyBox ? fastBodyBox.padTop : (parseFloat(parentCs?.paddingTop ?? "") || 0);
+    const parentPadBottom = fastBodyBox ? fastBodyBox.padBottom : (parseFloat(parentCs?.paddingBottom ?? "") || 0);
+    const baseW = fastBodyBox
+      ? (readPreciseClientWidth(this.iframe, iframeCs) || measuredWidth)
+      : (
+          readPreciseClientWidth(parent, parentCs) ||
+          readPreciseClientWidth(this.iframe, null) ||
+          readPreciseClientWidth(viewer, null)
+        );
     // 书可能声明 body padding（如 LK 的 0 5px），分页宽度要用内容区宽度，
     // 否则 viewer 会溢出 body 右侧，出现横向滚动条。
-    const pageW = Math.max(
-      0,
-      baseW -
-        (parseFloat(parentCs?.paddingLeft ?? "") || 0) -
-        (parseFloat(parentCs?.paddingRight ?? "") || 0)
-    );
-    const baseH = parent?.clientHeight || this.iframe.clientHeight || viewer.clientHeight;
-    const pageH = Math.max(
-      0,
-      baseH -
-        (parseFloat(parentCs?.paddingTop ?? "") || 0) -
-        (parseFloat(parentCs?.paddingBottom ?? "") || 0)
-    );
+    const pageW = Math.max(0, baseW - parentPadLeft - parentPadRight);
+    const baseH = fastBodyBox
+      ? measuredHeight
+      : (parent?.clientHeight || this.iframe.clientHeight || viewer.clientHeight);
+    const pageH = Math.max(0, baseH - parentPadTop - parentPadBottom);
     const em = this.settings.fontSizePx;
     // [页面选项] 四边距只在这里扣一次：left/right 缩小可用宽度，而不是额外
     // 给 viewer 再叠加一层水平留白；top/bottom 有显式值时取代旧 em 默认。
@@ -2348,7 +1932,7 @@ export class ChapterPaginator {
     const h = pageH;
     const scrollMode = this.scrollMode;
     // 纯图片页（封面/插图，无文字）：不加上下留白，整页显示
-    const hasText = (viewer.textContent ?? "").trim().length > 0;
+    const hasText = viewerHasNonWhitespaceText(doc, viewer);
     const hasImg = viewer.querySelector("img") !== null;
     const imagePageSequence = viewer.hasAttribute("data-reader-image-pages");
     const pureImagePage = !this.fixedLayout && ((!hasText && hasImg) || imagePageSequence);
@@ -2445,8 +2029,8 @@ export class ChapterPaginator {
     // 两侧空白一起滑动。正文仍受舒适栏宽上限约束，屏幕更宽时多出的空间按比例
     // 分给每页两侧（中缝随之变宽），不拉长行。手动中缝保持原有居中阅读区。
     // 书自带的 body 左右 padding（如 0.5em）同样折进每页（单页与双页共用）。
-    const authorInsetLeft = parent ? parseFloat(parentCs?.paddingLeft ?? "") || 0 : 0;
-    const authorInsetRight = parent ? parseFloat(parentCs?.paddingRight ?? "") || 0 : 0;
+    const authorInsetLeft = parent ? parentPadLeft : 0;
+    const authorInsetRight = parent ? parentPadRight : 0;
     let spreadInsets: { left: number; right: number } | null = null;
     if (comfortArea && this.settings.spreadGapMode !== "manual") {
       const viewerInsets = this.readViewerHorizontalInsets(viewer, win);
@@ -2566,17 +2150,28 @@ export class ChapterPaginator {
     const bleed = scrollMode ? this.continuousBleedPx : 0;
     if (bleed > 0 && h > 0) {
       viewer.style.setProperty?.("--reader-fill-height", `${Math.max(0, h - padTop - padBottom - 2 * bleed)}px`);
-    } else {
+    } else if (viewer.style.getPropertyValue?.("--reader-fill-height")) {
       viewer.style.removeProperty?.("--reader-fill-height");
     }
     // 多图组（Issue #15）每张图占一栏：图高要等于栏内容高，才能整页 contain
-    // 且不被拆栏。分页栏高就是 viewer 的 border-box 高扣掉上下 padding；
-    // 滚动模式不注入该规则，也不写这个变量。
-    if (!scrollMode && h > 0) {
+    // 且不被拆栏。仅在文档含图片/多图组时写入该继承变量，避免纯文字大章全树样式失效。
+    const needsPageHeightVar =
+      !scrollMode &&
+      h > 0 &&
+      (hasImg || viewer.querySelector?.("[data-reader-image-group]") !== null);
+    if (needsPageHeightVar) {
       viewer.style.setProperty?.("--reader-page-height", `${Math.max(0, h - padTop - padBottom)}px`);
-    } else {
+    } else if (viewer.style.getPropertyValue?.("--reader-page-height")) {
       viewer.style.removeProperty?.("--reader-page-height");
     }
+    // 多栏分页列表编号溢出保护：在首次多栏回流前切好 `list-style-position: inside`，
+    // 既杜绝左缘裁切/右缘跨栏串字，又不额外增加一次全章多栏 Layout。
+    this.listMarkerCompatSession?.apply(doc, viewer, {
+      scrollMode,
+      fixedLayout: this.fixedLayout,
+      columnWidth: geometry.columnWidth,
+      measureWidth: TEXT_MEASURE.maxEm * em,
+    });
     // Install overflow alongside column CSS. A new viewer has no page offset
     // to preserve, so its first layout can wait for the scrollWidth read.
     this.applyCompositedPagedScroll(this.isDisplayReady);
@@ -2658,8 +2253,8 @@ export class ChapterPaginator {
         const viewportHeight = Math.max(
           0,
           (parent?.clientHeight || this.iframe.clientHeight || viewer.clientHeight) -
-            (parseFloat(parentCs?.paddingTop ?? "") || 0) -
-            (parseFloat(parentCs?.paddingBottom ?? "") || 0)
+            parentPadTop -
+            parentPadBottom
         );
         this.applyScrollViewerStyles(viewportHeight, marginLeft, marginRight);
         this.applyOrUpdateCenteredTitleLayout(
@@ -3627,17 +3222,23 @@ export class ChapterPaginator {
 
     const skipSubtreeTags = new Set(["table", "img", "svg", "video", "audio", "canvas", "ruby", "math", "br", "wbr"]);
     const blockDisplays = /^(?:block|flow-root|flex|grid|list-item|inline-block|inline-flex|inline-grid)$/u;
+    const flowStackDisplays = /^(?:block|flow-root|list-item)$/u;
     const fullpageClassRe = /(?:^|\s)(?:illus|kuchie|cover|duokan-image-fullscreen)(?:\s|$)/u;
     const canSkipLeafInline = buildLeafInlineSkipMatcher(doc);
+    const canSkipSimpleBlock = buildSimpleBlockSkipMatcher(doc);
+    const measureWidth = TEXT_MEASURE.maxEm * (this.settings?.fontSizePx ?? 16);
     const fixed = new Set<HTMLElement>();
     const allFixes: ContentFitFix[] = [];
+    const rootBudget = !this.scrollMode && this.effectiveColumnWidth > 0 ? this.effectiveColumnWidth : null;
 
     for (let wave = 0; wave < 4; wave++) {
       const writes: ContentFitWrite[] = [];
       const fragmentFor = this.blockFitFragmentLookup();
-      const walk = (parent: Element): void => {
-        for (const child of Array.from(parent.children ?? [])) {
-          const el = child as HTMLElement;
+      const walk = (parent: Element, parentBudget: number | null): void => {
+        const kids = parent.children;
+        if (!kids || kids.length === 0) return;
+        for (let i = 0; i < kids.length; i++) {
+          const el = kids[i] as HTMLElement;
           if (skipSubtreeTags.has(el.localName)) continue;
           if (canSkipLeafInline(el)) continue;
           if (
@@ -3648,26 +3249,44 @@ export class ChapterPaginator {
             continue;
           }
           if (typeof el.className === "string" && fullpageClassRe.test(el.className)) continue;
+          if (parentBudget !== null && canSkipSimpleBlock(el)) {
+            if ((el.childElementCount ?? el.children?.length ?? 0) > 0) {
+              const nextBudget = el.classList?.contains?.("reader-top")
+                ? Math.min(parentBudget, measureWidth)
+                : parentBudget;
+              walk(el, nextBudget);
+            }
+            continue;
+          }
           const cs = win.getComputedStyle(el);
-          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          const display = cs.display.trim().toLowerCase();
+          if (display === "none" || cs.visibility === "hidden") continue;
           if (cs.writingMode !== "horizontal-tb") continue;
           if (/^(?:absolute|fixed)$/u.test(cs.position.trim().toLowerCase())) continue;
           if (cs.transform.trim().toLowerCase() !== "none") continue;
 
-          if (!fixed.has(el) && blockDisplays.test(cs.display.trim().toLowerCase())) {
-            const startMargin = cs.direction.trim().toLowerCase() === "rtl" ? cs.marginRight : cs.marginLeft;
-            if ((parseFloat(startMargin) || 0) >= -0.5) {
+          let childBudget: number | null = display === "contents" ? parentBudget : null;
+
+          if (!fixed.has(el) && blockDisplays.test(display)) {
+            const floatVal = cs.float.trim().toLowerCase();
+            const rawMl = parseFloat(cs.marginLeft) || 0;
+            const rawMr = parseFloat(cs.marginRight) || 0;
+            const startMargin = cs.direction.trim().toLowerCase() === "rtl" ? rawMr : rawMl;
+            if (startMargin >= -0.5) {
               const borderBoxW = getBorderBoxWidth(cs);
               if (borderBoxW > 0.5) {
                 let fastSkip = false;
-                if (el.parentElement === viewer && !this.scrollMode && this.effectiveColumnWidth > 0) {
-                  const ml = Math.max(0, parseFloat(cs.marginLeft) || 0);
-                  const mr = Math.max(0, parseFloat(cs.marginRight) || 0);
-                  const limit = this.effectiveColumnWidth + 0.5;
+                if (parentBudget !== null && floatVal === "none" && rawMl >= -0.5 && rawMr >= -0.5) {
+                  const ml = Math.max(0, rawMl);
+                  const mr = Math.max(0, rawMr);
+                  const limit = parentBudget + 0.5;
                   fastSkip = borderBoxW + ml + mr <= limit;
-                  if (!fastSkip && borderBoxW <= limit) {
+                  if (!fastSkip && borderBoxW <= limit && el.parentElement === viewer) {
                     const margins = readComputedHorizontalMarginSpecifiedValues(el);
                     fastSkip = borderBoxW + (margins?.left === "auto" ? 0 : ml) + (margins?.right === "auto" ? 0 : mr) <= limit;
+                  }
+                  if (fastSkip && flowStackDisplays.test(display)) {
+                    childBudget = Math.max(0, borderBoxW - horizontalPaddingBorder(cs));
                   }
                 }
                 if (!fastSkip) {
@@ -3700,10 +3319,12 @@ export class ChapterPaginator {
               }
             }
           }
-          walk(el);
+          if ((el.childElementCount ?? el.children?.length ?? 0) > 0) {
+            walk(el, childBudget);
+          }
         }
       };
-      walk(viewer);
+      walk(viewer, rootBudget);
       if (writes.length === 0) break;
       allFixes.push(...writeContentFitStyles(writes));
       void viewer.offsetWidth;
@@ -3946,6 +3567,65 @@ export class ChapterPaginator {
     ) return;
     const candidateSet = new Set(candidates);
 
+    const ruleIndex = buildBookMarginRuleIndex(doc);
+    const viewerCs = win.getComputedStyle(viewer);
+    const viewerContentWidth = resolveBlockContainingContentWidth(
+      this.viewer,
+      this.scrollMode,
+      this.effectiveColumnWidth,
+      this.contentDoc,
+      viewer,
+      viewerCs,
+    );
+    const measureWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
+
+    // Fast path: when readerSheet is active and every top-level candidate is
+    // already flush-width with zero authored/UA/percentage margins, sizing
+    // intent, floats, or content-box overflow, skip mutating readerSheet CSSOM
+    // (which otherwise triggers two full-document style/multicol layout passes).
+    if (readerSheet) {
+      const measureLimit = Math.min(viewerContentWidth, measureWidth);
+      let needsMarginProbe = false;
+      for (const el of candidates) {
+        if (
+          fitContentElements.has(el) ||
+          UA_HORIZONTAL_MARGIN_TAGS.has(el.localName.toLowerCase()) ||
+          hasPercentageHorizontalMargin(el.style) ||
+          ruleIndex.hasPercentageMarginInRules(el) !== false ||
+          ruleIndex.hasAuthoredHorizontalMargin(el) !== false ||
+          ruleIndex.hasAuthoredSizingIntent(el) !== false
+        ) {
+          needsMarginProbe = true;
+          break;
+        }
+        const cs = win.getComputedStyle(el);
+        if (cs.display === "none") continue;
+        if (
+          cs.float.trim().toLowerCase() !== "none" ||
+          /(?:fit-content|max-content)/u.test(cs.maxWidth) ||
+          isMeaningfulHorizontalMargin(cs.marginLeft) ||
+          isMeaningfulHorizontalMargin(cs.marginRight)
+        ) {
+          needsMarginProbe = true;
+          break;
+        }
+        const borderBoxW = getBorderBoxWidth(cs);
+        if (borderBoxW > 0.5 && borderBoxW < viewerContentWidth - 0.5) {
+          needsMarginProbe = true;
+          break;
+        }
+        if (
+          cs.boxSizing === "content-box" &&
+          horizontalPaddingBorder(cs) > 0.5 &&
+          borderBoxW > measureLimit + 0.5
+        ) {
+          needsMarginProbe = true;
+          break;
+        }
+      }
+      if (!needsMarginProbe) return;
+    }
+
     // 先暂时移除 L3 auto margin，再读取“作者/用户最终获胜的级联”。
     // getComputedStyle 会把百分比解析成 px，必须优先用 Typed OM 保留
     // 70% / calc(...%) 这类指定值；旧 WebView 才回退到 CSSOM 扫描。
@@ -3978,16 +3658,6 @@ export class ChapterPaginator {
     try {
       // Single style flush after disabling L3 reader-top auto margins, replacing per-element offsetWidth reads.
       void viewer.offsetWidth;
-      const ruleIndex = buildBookMarginRuleIndex(doc);
-      const viewerCs = win.getComputedStyle(viewer);
-      const viewerContentWidth = resolveBlockContainingContentWidth(
-        this.viewer,
-        this.scrollMode,
-        this.effectiveColumnWidth,
-        this.contentDoc,
-        viewer,
-        viewerCs,
-      );
       const parentWidthFor = (parent: HTMLElement | null): { cs: CSSStyleDeclaration | null; width: number } => {
         if (!parent || parent === viewer) return { cs: viewerCs, width: viewerContentWidth };
         const cs = win.getComputedStyle(parent);
@@ -4058,7 +3728,6 @@ export class ChapterPaginator {
       }
 
       // Pass 1C: Pure READ of authored margin/sizing sources and default content-box budget.
-      const measureWidth = TEXT_MEASURE.maxEm * this.settings.fontSizePx;
       for (const el of candidates) {
         const cs = pass1Styles.get(el)!;
         const percentage = percentageMargins.get(el)?.percentage;
@@ -4760,6 +4429,7 @@ export class ChapterPaginator {
     const doc = this.contentDoc;
     const viewer = this.viewer;
     if (!doc || !viewer || !doc.defaultView) return;
+    if (!documentMayHaveRightTextAlign(doc, viewer)) return;
     const win = doc.defaultView;
     const epsilon = 0.5;
 
@@ -4964,7 +4634,7 @@ export class ChapterPaginator {
   private async recompute(
     useAnchor: boolean,
     loadSeq: number = this.loadSeq,
-    options?: { contentFitFresh: boolean },
+    options?: { contentFitFresh: boolean; skipInitialAnchor?: boolean },
   ): Promise<boolean> {
     // 章节代号校验：切章后旧章的延迟重排（图片加载防抖等）一律丢弃，
     // 否则旧 DOM 的锚点/页数会污染新章（表现：卡死在上一章末页）
@@ -5035,10 +4705,13 @@ export class ChapterPaginator {
         if (!(await this.measure(loadSeq))) return false;
         if (this.disposed || loadSeq !== this.loadSeq) return false;
         this.rebuildTextIndexForCurrentDoc();
-        return this.recompute(useAnchor, loadSeq, { contentFitFresh: true });
+        return this.recompute(useAnchor, loadSeq, {
+          contentFitFresh: true,
+          skipInitialAnchor: options?.skipInitialAnchor,
+        });
       }
     }
-    this.recomputeInner(useAnchor, loadSeq);
+    this.recomputeInner(useAnchor, loadSeq, options?.skipInitialAnchor === true);
     // Initial loading primes only after exact navigation. Later reflows prime
     // after restoration and anchor sampling have finished on normal geometry.
     // During live-preview slider drags, defer motion prep until slider release.
@@ -5091,7 +4764,7 @@ export class ChapterPaginator {
     return renderPaginatorScrollChapterEnd(this as unknown as InputAndFootnotesHost);
   }
 
-  private recomputeInner(useAnchor: boolean, loadSeq: number): void {
+  private recomputeInner(useAnchor: boolean, loadSeq: number, skipInitialAnchor = false): void {
     if (loadSeq !== this.loadSeq) return; // 过期章节：丢弃
     const viewer = this.viewer;
     if (!viewer || this.step <= 0) return;
@@ -5222,8 +4895,8 @@ export class ChapterPaginator {
     }
     this.emit(this.readyState(false));
     // 粘性锚点：使用锚点恢复时不重新取样（否则恢复后页心可能是下一段，
-    // 反复缩放会逐段漂移）；仅当无锚点（首次加载）时建立
-    if (anchorCol === null) this.captureAnchor();
+    // 反复缩放会逐段漂移）；仅当无锚点（首次加载）且无即将跳转目标时建立
+    if (anchorCol === null && !skipInitialAnchor) this.captureAnchor();
     // A failed content/legacy anchor must consume the saved page only after it
     // has really been applied. It cannot be overwritten by the fresh centre
     // sample above before this point.
@@ -5296,6 +4969,50 @@ export class ChapterPaginator {
 
     if (this.textIndex) {
       let range: Range | undefined;
+      const win = doc.defaultView;
+      const liInfoCache = new Map<
+        Element,
+        { rects: DOMRect[]; padLeft: number; padRight: number; alignLeftOk: boolean; alignRightOk: boolean } | null
+      >();
+      const readInsideLiInfo = (li: Element) => {
+        if (liInfoCache.has(li)) return liInfoCache.get(li)!;
+        let info: {
+          rects: DOMRect[];
+          padLeft: number;
+          padRight: number;
+          alignLeftOk: boolean;
+          alignRightOk: boolean;
+        } | null = null;
+        if (win && typeof win.getComputedStyle === "function" && typeof li.getClientRects === "function") {
+          try {
+            const cs = win.getComputedStyle(li);
+            if (cs.listStylePosition === "inside") {
+              const rects = Array.from(li.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+              if (rects.length > 0) {
+                const align = (cs.textAlign || "").trim().toLowerCase();
+                const liRtl = (cs.direction || "").trim().toLowerCase() === "rtl";
+                const padLeft = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.paddingLeft) || 0);
+                const padRight = (parseFloat(cs.borderRightWidth) || 0) + (parseFloat(cs.paddingRight) || 0);
+                info = {
+                  rects,
+                  padLeft,
+                  padRight,
+                  alignLeftOk: liRtl
+                    ? align === "left" || align === "end"
+                    : align !== "center" && align !== "right" && align !== "end",
+                  alignRightOk: liRtl
+                    ? align !== "center" && align !== "left" && align !== "end"
+                    : align === "right" || align === "end",
+                };
+              }
+            }
+          } catch {
+            info = null;
+          }
+        }
+        liInfoCache.set(li, info);
+        return info;
+      };
       const nodes = this.textIndex.nodes;
       const collectNodeFragments = (node: Text): boolean => {
         try {
@@ -5305,12 +5022,39 @@ export class ChapterPaginator {
           range.selectNodeContents(node);
           const rects = range.getClientRects();
           const clip = parent ? clipBounds.get(parent) : undefined;
+          const li = parent?.closest?.("li");
+          const liInfo = li ? readInsideLiInfo(li) : null;
           let added = false;
           for (let i = 0; i < rects.length; i++) {
             const r = rects[i];
             if (r.width <= 0 && r.height <= 0) continue;
-            const rLeft = Math.max(r.left, clip?.left ?? -Infinity);
-            const rRight = Math.min(r.right, clip?.right ?? Infinity);
+            let rawLeft = r.left;
+            let rawRight = r.right;
+            if (liInfo) {
+              // Inside `::marker` glyphs are omitted from Text node ranges and
+              // grow monotonically (`1.` -> `2239.`), which otherwise mimics
+              // linear column drift in `calibrateHorizontalColumnGeometry`.
+              const rtl = this.flowProgression === "rtl";
+              for (let j = 0; j < liInfo.rects.length; j++) {
+                const lr = liInfo.rects[j];
+                if (r.bottom < lr.top - 2 || r.top > lr.bottom + 2) continue;
+                if (r.right < lr.left - 1 || r.left > lr.right + 1) continue;
+                if (!rtl && liInfo.alignLeftOk) {
+                  const contentLeft = lr.left + liInfo.padLeft;
+                  if (contentLeft < rawLeft && rawLeft - contentLeft <= lr.width) {
+                    rawLeft = contentLeft;
+                  }
+                } else if (rtl && liInfo.alignRightOk) {
+                  const contentRight = lr.right - liInfo.padRight;
+                  if (contentRight > rawRight && contentRight - rawRight <= lr.width) {
+                    rawRight = contentRight;
+                  }
+                }
+                break;
+              }
+            }
+            const rLeft = Math.max(rawLeft, clip?.left ?? -Infinity);
+            const rRight = Math.min(rawRight, clip?.right ?? Infinity);
             if (rRight <= rLeft) continue;
             fragments.push({
               left: pageContentX(this.flowProgression === "rtl" ? rRight : rLeft, originClientX, scrollLeft, this.flowProgression),
@@ -5399,6 +5143,35 @@ export class ChapterPaginator {
       this.removeTailSpacer();
       return;
     }
+    // requiredScrollWidth 是 viewer 内容盒口径；绝对尾垫定位在 padding box，
+    // 水平 padding 需补一次物理宽度（border 不参与 scrollable overflow）。
+    // 先完成全部只读几何查询再决定是否增删/修改尾垫，避免无谓 DOM 写与二次回流。
+    let horizontalPadding = 0;
+    try {
+      const cs = doc.defaultView?.getComputedStyle(viewer);
+      horizontalPadding =
+        (parseFloat(cs?.paddingLeft ?? "") || 0) +
+        (parseFloat(cs?.paddingRight ?? "") || 0);
+    } catch {
+      horizontalPadding = 0;
+    }
+    const physicalScrollWidth = requiredScrollWidth + horizontalPadding;
+    const clientWidth = viewer.clientWidth;
+    if (physicalScrollWidth <= clientWidth) {
+      if (this.tailSpacer && this.tailSpacer.style.display !== "none") {
+        this.tailSpacer.style.display = "none";
+      }
+      return;
+    }
+    const spacerVisible = Boolean(
+      this.tailSpacer &&
+      this.tailSpacer.ownerDocument === doc &&
+      viewer.contains(this.tailSpacer) &&
+      this.tailSpacer.style.display !== "none",
+    );
+    if (!spacerVisible && viewer.scrollWidth + 1 >= physicalScrollWidth) {
+      return;
+    }
     let spacer = this.tailSpacer;
     if (!spacer || spacer.ownerDocument !== doc || !viewer.contains(spacer)) {
       spacer = viewer.querySelector<HTMLElement>(':scope > [data-reader="tail-spacer"]');
@@ -5419,29 +5192,13 @@ export class ChapterPaginator {
       }
       this.tailSpacer = spacer;
     }
-    // requiredScrollWidth 是 viewer 内容盒口径；绝对尾垫定位在 padding box，
-    // 水平 padding 需补一次物理宽度（border 不参与 scrollable overflow）。
-    let horizontalPadding = 0;
-    try {
-      const cs = doc.defaultView?.getComputedStyle(viewer);
-      horizontalPadding =
-        (parseFloat(cs?.paddingLeft ?? "") || 0) +
-        (parseFloat(cs?.paddingRight ?? "") || 0);
-    } catch {
-      horizontalPadding = 0;
-    }
-    const physicalScrollWidth = requiredScrollWidth + horizontalPadding;
-    if (physicalScrollWidth > viewer.clientWidth) {
-      // RTL 页序的可滚动溢出在左侧：尾垫必须从右缘量起，否则奇数页章节的
-      // 最后一屏没有足够的滚动宽度，提交位置被判为 unreachable、卡在倒数第二屏。
-      const offset = `${Math.ceil(physicalScrollWidth - 1)}px`;
-      const rtl = this.flowProgression === "rtl";
-      spacer.style.left = rtl ? "auto" : offset;
-      spacer.style.right = rtl ? offset : "auto";
-      spacer.style.display = "block";
-    } else {
-      spacer.style.display = "none";
-    }
+    // RTL 页序的可滚动溢出在左侧：尾垫必须从右缘量起，否则奇数页章节的
+    // 最后一屏没有足够的滚动宽度，提交位置被判为 unreachable、卡在倒数第二屏。
+    const offset = `${Math.ceil(physicalScrollWidth - 1)}px`;
+    const rtl = this.flowProgression === "rtl";
+    spacer.style.left = rtl ? "auto" : offset;
+    spacer.style.right = rtl ? offset : "auto";
+    spacer.style.display = "block";
   }
 
   private removeTailSpacer(): void {
@@ -7217,10 +6974,44 @@ export class ChapterPaginator {
     return reloadPaginatorWithTextProjection(this as unknown as SettingsAndDiagnosticsHost, preferences, anchor, compiled);
   }
 
+  private needsActiveThemeController(doc: Document): boolean {
+    if (isDarkReaderTheme(this.settings.theme)) return true;
+    try {
+      const hostApp = doc.defaultView?.frameElement?.closest?.(".app");
+      if (hostApp?.getAttribute("data-reader-bg-media") === "true") return true;
+    } catch {
+      // Detached or non-frame document.
+    }
+    const existing = doc.querySelector?.<HTMLStyleElement>('style[data-reader="theme"]');
+    if (!existing) return true;
+    const authorBg = getAuthorSafeBackgroundColor(doc);
+    return existing.textContent !== buildThemeCss(this.settings.theme, authorBg);
+  }
+
+  private ensureThemeControllerForDocument(doc: Document): boolean {
+    if (this.themeController || !this.needsActiveThemeController(doc)) return false;
+    try {
+      this.themeController = createReaderTheme({
+        doc,
+        theme: this.settings.theme,
+        userOwnsColor: this.userOwnsColorForDocument(doc),
+      });
+      if (this.noteHighlightGroups.length > 0) {
+        writeNoteHighlightStyle(doc, buildNoteHighlightCss(this.noteHighlightGroups, this.settings.theme));
+      }
+      return true;
+    } catch {
+      this.themeController = null;
+      return false;
+    }
+  }
+
   updateTheme(theme: Theme): boolean {
-    const changed = this.settings.theme !== theme;
+    const hadController = this.themeController !== null;
+    const prevTheme = this.settings.theme;
     const updated = updatePaginatorTheme(this as unknown as SettingsAndDiagnosticsHost, theme);
-    if (changed && updated) this.invalidateSnapshot();
+    const materialized = !hadController && this.themeController !== null;
+    if ((prevTheme !== theme || materialized) && updated) this.invalidateSnapshot();
     return updated;
   }
 
@@ -7453,6 +7244,7 @@ export class ChapterPaginator {
     this.restoreContainedMediaFixes();
     this.restoreContainedTableFixes();
     this.trailingFloatSession.restore();
+    this.listMarkerCompatSession?.restore();
     this.percentageSpacingSession.restore();
     this.restoreCenteredTitleLayout();
     this.centeredTitleCandidate = null;
@@ -7580,6 +7372,17 @@ export class ChapterPaginator {
   }
 
   private syncPageBackgroundSafe(targetPage?: number): void {
+    if (
+      !this.contentDoc ||
+      !this.viewer ||
+      !this.spreadLayout ||
+      this.scrollMode ||
+      this.fixedLayout ||
+      this.spreadLayout.geometry.columns !== 2
+    ) {
+      if (this.pageBackground) this.releasePageBackground();
+      return;
+    }
     try {
       this.pageBackground = syncDualPageBackground(this.pageBackground, {
         doc: this.contentDoc,

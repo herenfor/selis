@@ -1,9 +1,58 @@
-import type { PDFDocumentProxy, PDFDocumentLoadingTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFDocumentLoadingTask, PDFWorker } from "pdfjs-dist";
 import type { Book, TocNode } from "../types";
 import type { PdfSource } from "./range";
 
 const CHAPTER = "__reader__/pdf.xhtml";
 const CHUNK = 64 * 1024;
+const OPEN_TIMEOUT_MS = 30_000;
+const OUTLINE_TIMEOUT_MS = 10_000;
+const PAGE_TIMEOUT_MS = 30_000;
+const WORKER_DESTROY_GRACE_MS = 1_000;
+
+type PromiseWithResolversFn = (<T>() => {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+}) & { __selisPolyfill?: true };
+
+// PDF.js 6.x legacy builds assume Chrome >= 119 (Promise.withResolvers).
+// Install a minimal polyfill on older WebViews (108-118) and report whether it
+// was needed, because dedicated Web Workers in those engines also lack it.
+function ensurePromiseWithResolvers(): boolean {
+  const ctor = Promise as PromiseConstructor & { withResolvers?: PromiseWithResolversFn };
+  if (typeof ctor.withResolvers !== "function") {
+    const polyfill: PromiseWithResolversFn = function withResolvers<T>() {
+      let resolve!: (value: T | PromiseLike<T>) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+    polyfill.__selisPolyfill = true;
+    Object.defineProperty(Promise, "withResolvers", {
+      configurable: true,
+      writable: true,
+      value: polyfill,
+    });
+  }
+  return ctor.withResolvers?.__selisPolyfill === true;
+}
+
+function raceTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+interface PdfDocumentSession {
+  doc: Promise<PDFDocumentProxy>;
+  failed: Promise<never>;
+  dispose(reason: unknown, workerBroken?: boolean): void;
+  readonly stopped: boolean;
+}
 
 // Resolve the original outline hierarchy. Internal fragments use zero-based physical pages.
 async function outline(doc: PDFDocumentProxy): Promise<TocNode[]> {
@@ -59,7 +108,7 @@ async function raster(doc: PDFDocumentProxy, index: number, signal: AbortSignal)
 export async function loadPdfBook(source: PdfSource, fileName: string,
   loadPdfJs: (url: string) => Promise<typeof import("pdfjs-dist")> = url => import(/* @vite-ignore */ url),
 ): Promise<Book> {
-  let current: { doc: Promise<PDFDocumentProxy>; failed: Promise<never>; dispose(reason: unknown): void } | undefined;
+  let current: PdfDocumentSession | undefined;
   const lifetime = new AbortController();
   function close() {
     if (lifetime.signal.aborted) return;
@@ -68,23 +117,70 @@ export async function loadPdfBook(source: PdfSource, fileName: string,
     source.close();
   }
   try {
+    const useMainThreadWorker = ensurePromiseWithResolvers();
     const base = new URL("./pdfjs/", document.baseURI).href;
     const pdf = await loadPdfJs(base + "pdf.min.mjs");
-    pdf.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
+    const workerSrc = base + "pdf.worker.min.mjs";
+    pdf.GlobalWorkerOptions.workerSrc = workerSrc;
+    if (useMainThreadWorker && typeof pdf.PDFWorker === "function"
+      && !(globalThis as { pdfjsWorker?: unknown }).pdfjsWorker) {
+      // Preload the worker module on the polyfilled main thread so PDF.js routes through
+      // its built-in fake worker instead of spawning a worker missing Promise.withResolvers.
+      await (loadPdfJs as (url: string) => Promise<unknown>)(workerSrc);
+    }
     const initial = await source.read(0, Math.min(CHUNK, source.length));
-    function openDocument() {
+    function openDocument(): PdfDocumentSession {
       let task: PDFDocumentLoadingTask | undefined;
+      let webWorker: Worker | undefined;
+      let pdfWorker: PDFWorker | undefined;
       let rejectRead!: (reason: unknown) => void;
       const failed = new Promise<never>((_, reject) => { rejectRead = reject; });
       void failed.catch(() => {});
       let stopped = false;
       let pending = Promise.resolve();
-      function dispose(reason: unknown) {
+      let session: PdfDocumentSession | undefined;
+      function cleanupWorker() {
+        if (webWorker) {
+          webWorker.removeEventListener("error", onWorkerError);
+          webWorker.removeEventListener("messageerror", onWorkerError);
+        }
+        pdfWorker?.destroy();
+        webWorker?.terminate();
+        pdfWorker = undefined;
+        webWorker = undefined;
+      }
+      function dispose(reason: unknown, workerBroken = false) {
         if (stopped) return;
         stopped = true;
-        current = undefined;
+        if (current === session) current = undefined;
         rejectRead(reason);
-        void task?.destroy().catch(console.error);
+        if (webWorker) {
+          webWorker.removeEventListener("error", onWorkerError);
+          webWorker.removeEventListener("messageerror", onWorkerError);
+        }
+        let destroy: Promise<void> | undefined;
+        try {
+          destroy = task?.destroy().catch(workerBroken ? () => {} : console.error);
+        } catch (error) {
+          if (!workerBroken) console.error(error);
+        }
+        if (workerBroken || !destroy) {
+          cleanupWorker();
+        } else {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const finish = () => {
+            if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+            cleanupWorker();
+          };
+          timer = setTimeout(finish, WORKER_DESTROY_GRACE_MS);
+          void destroy.finally(finish);
+        }
+      }
+      function onWorkerError(event: Event) {
+        const detail = "message" in event && typeof (event as ErrorEvent).message === "string"
+          ? (event as ErrorEvent).message.trim()
+          : "";
+        dispose(new Error(detail ? `PDF 解析进程异常：${detail}` : "PDF 解析进程异常，请重试"), true);
       }
       class Range extends pdf.PDFDataRangeTransport {
         requestDataRange(begin: number, end: number) {
@@ -99,19 +195,60 @@ export async function loadPdfBook(source: PdfSource, fileName: string,
           });
         }
       }
+      if (!useMainThreadWorker && typeof Worker === "function" && typeof pdf.PDFWorker?.create === "function") {
+        try {
+          webWorker = new Worker(workerSrc, { type: "module" });
+          webWorker.addEventListener("error", onWorkerError);
+          webWorker.addEventListener("messageerror", onWorkerError);
+          pdfWorker = pdf.PDFWorker.create({ port: webWorker });
+        } catch {
+          cleanupWorker();
+        }
+      }
+      if (stopped) {
+        session = { doc: failed, failed, dispose, get stopped() { return stopped; } };
+        return session;
+      }
       const range = new Range(source.length, initial.slice(), true);
-      task = pdf.getDocument({ range, rangeChunkSize: CHUNK, disableAutoFetch: true, disableStream: true,
-        disableWorkerRendering: true, cMapUrl: base + "cmaps/", standardFontDataUrl: base + "standard_fonts/",
-        wasmUrl: base + "wasm/", iccUrl: base + "iccs/" });
-      return { doc: Promise.race([task.promise, failed]), failed, dispose };
+      try {
+        task = pdf.getDocument({
+          range, rangeChunkSize: CHUNK, disableAutoFetch: true, disableStream: true,
+          disableWorkerRendering: true, cMapUrl: base + "cmaps/", standardFontDataUrl: base + "standard_fonts/",
+          wasmUrl: base + "wasm/", iccUrl: base + "iccs/",
+          ...(pdfWorker ? { worker: pdfWorker } : {}),
+        });
+      } catch (error) {
+        cleanupWorker();
+        throw error;
+      }
+      session = {
+        doc: Promise.race([task.promise, failed]),
+        failed,
+        dispose,
+        get stopped() { return stopped; },
+      };
+      return session;
     }
     const opened = current = openDocument();
-    const doc = await opened.doc;
+    const doc = await raceTimeout(opened.doc, OPEN_TIMEOUT_MS, () => {
+      const error = new Error("PDF 打开超时，请重试");
+      opened.dispose(error, true);
+      return error;
+    });
     if (doc.numPages < 1) throw new Error("PDF 没有可阅读的页面");
     const pages = Array.from({ length: doc.numPages }, (_, i) => ({ path: `pdf/page-${i + 1}`, doublePage: false }));
-    const toc = await Promise.race([outline(doc), opened.failed]).catch(() => []);
+    const toc = await raceTimeout(
+      Promise.race([outline(doc), opened.failed]),
+      OUTLINE_TIMEOUT_MS,
+      () => {
+        const error = new Error("PDF 目录读取超时");
+        opened.dispose(error, true);
+        return error;
+      },
+    ).catch(() => []);
     let renderTail = Promise.resolve();
-    return { sourceFormat: "pdf", version: 3, opfPath: "", metadata: { title: fileName.replace(/\.pdf$/i, ""), identifier: "", language: "" },
+    return {
+      sourceFormat: "pdf", version: 3, opfPath: "", metadata: { title: fileName.replace(/\.pdf$/i, ""), identifier: "", language: "" },
       manifest: new Map([["pages", { id: "pages", href: CHAPTER, properties: [], mediaType: "application/xhtml+xml" }]]),
       spine: [{ idref: "pages", linear: true }], guide: [], toc, resources: new Map(), fixedLayout: true, issues: [], drmProtected: false,
       comicPages: pages, archive: { close },
@@ -120,8 +257,40 @@ export async function loadPdfBook(source: PdfSource, fileName: string,
         const result = renderTail.then(async () => {
           lifetime.signal.throwIfAborted();
           signal.throwIfAborted();
-          const active = current ??= openDocument();
-          return Promise.race([active.doc.then(doc => raster(doc, index, signal)), active.failed]);
+          const active = current && !current.stopped ? current : (current = openDocument());
+          const pageAbort = new AbortController();
+          const forwardAbort = () => pageAbort.abort(signal.reason);
+          const forwardClose = () => pageAbort.abort(lifetime.signal.reason);
+          signal.addEventListener("abort", forwardAbort, { once: true });
+          lifetime.signal.addEventListener("abort", forwardClose, { once: true });
+          const aborted = new Promise<never>((_, reject) => {
+            const rejectAbort = () => reject(pageAbort.signal.reason ?? new DOMException("Aborted", "AbortError"));
+            if (pageAbort.signal.aborted) rejectAbort();
+            else pageAbort.signal.addEventListener("abort", rejectAbort, { once: true });
+          });
+          void aborted.catch(() => {});
+          try {
+            return await raceTimeout(
+              Promise.race([
+                active.doc.then(doc => raster(doc, index, pageAbort.signal)),
+                active.failed,
+                aborted,
+              ]),
+              PAGE_TIMEOUT_MS,
+              () => {
+                const error = new Error("PDF 页面渲染超时，请重试");
+                pageAbort.abort(error);
+                active.dispose(error, true);
+                return error;
+              },
+            );
+          } catch (error) {
+            if (!pageAbort.signal.aborted) pageAbort.abort(error);
+            throw error;
+          } finally {
+            signal.removeEventListener("abort", forwardAbort);
+            lifetime.signal.removeEventListener("abort", forwardClose);
+          }
         });
         renderTail = result.then(() => {}, () => {});
         return result;

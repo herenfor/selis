@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState,
   type Dispatch, type MutableRefObject, type SetStateAction } from "react";
-import { spineItemPath } from "../core/book";
+import { spineItemPath, tocOwnLabelForSpineIndex } from "../core/book";
 import type { Book } from "../core/types";
-import { splitHref } from "../core/paths";
 import type { Annotation } from "../core/portableState/portable-register-core";
 import type { BookmarkValue, NoteValue } from "../core/portableState/portable-state-types";
 import { latestVersion } from "../core/portableState/projection";
@@ -132,20 +131,9 @@ function bookmarkMatchesPosition(
   return sameMediaReadingAnchor(bookmark.mediaAnchor, anchor?.mediaAnchor ?? null);
 }
 
-/** 根据 spine 下标查目录章节标题（用于书签右下角展示）。 */
+/** 根据 spine 下标查目录章节标题（用于书签右下角与进度刻度展示）。 */
 export function chapterLabelForIndex(b: Book, index: number): string {
-  const path = spineItemPath(b, index);
-  if (!path) return "";
-  const normalized = b.archiveReferences ? path : splitHref(path).path;
-  const walk = (nodes: import("../core/types").TocNode[]): string => {
-    for (const n of nodes) {
-      if ((b.archiveReferences ? b.archiveReferences.resolve(b.opfPath, n.href).path : splitHref(n.href).path) === normalized && n.label) return n.label;
-      const c = walk(n.children);
-      if (c) return c;
-    }
-    return "";
-  };
-  return walk(b.toc);
+  return tocOwnLabelForSpineIndex(b, index);
 }
 
 // Separate initialization/effect call sites retain App's existing ordering.

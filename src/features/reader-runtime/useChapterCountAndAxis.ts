@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { archiveHref } from "../../core/archiveReferences";
 import { linearChapterNumber, spineItemPath, tocLabelsBySpine } from "../../core/book";
 import type { Book } from "../../core/types";
@@ -9,6 +9,7 @@ import type { WhisperFooterChapterTick } from "../../ui/WhisperFooter";
 import { chapterLabelForIndex } from "../../ui/useBookmarksAndNotes";
 import {
   applyChapterCount,
+  applyChapterCountBatch,
   applyChapterCountError,
   summarizeLinearCounts,
   type ChapterCountCollection,
@@ -16,6 +17,34 @@ import {
 import { createChapterCountJob } from "../../ui/chapterCountJob";
 import { writeChapterCountCache } from "../../ui/chapterCountCache";
 import type { ActiveBookSession } from "../../ui/useBookSession";
+
+/** Throttle interval for flushing background chapter count progress into React state. */
+export const BACKGROUND_COUNT_FLUSH_MS = 1200;
+
+function countIncompleteLinear(collection: ChapterCountCollection): number {
+  let incomplete = 0;
+  for (let i = 0; i < collection.counts.length; i += 1) {
+    if (collection.linear[i] && collection.counts[i].value === null) incomplete += 1;
+  }
+  return incomplete;
+}
+
+function countVisibleProgress(
+  collection: ChapterCountCollection,
+  book: Book | null,
+): { axisIncomplete: number; unknownLinear: number } {
+  let axisIncomplete = 0;
+  let unknownLinear = 0;
+  for (let i = 0; i < collection.counts.length; i += 1) {
+    if (!collection.linear[i]) continue;
+    const item = collection.counts[i];
+    if (item.source === "unknown") unknownLinear += 1;
+    if (item.value === null && (!book || Boolean(spineItemPath(book, i)))) {
+      axisIncomplete += 1;
+    }
+  }
+  return { axisIncomplete, unknownLinear };
+}
 
 export interface UseChapterCountAndAxisOptions {
   readonly view: "shelf" | "reader";
@@ -66,56 +95,212 @@ export function useChapterCountAndAxis({
   readerBusy,
   setRuntimeIssues,
 }: UseChapterCountAndAxisOptions) {
+  const spineIndexRef = useRef(spineIndex);
+  spineIndexRef.current = spineIndex;
+  const mountedRef = useRef(true);
+  const pendingFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFlushDirtyRef = useRef(false);
+  const lastFlushAtRef = useRef(0);
+  const countTrackingRef = useRef<{
+    generation: number;
+    structuralCollection: ChapterCountCollection | null;
+    structuralIncomplete: number;
+    visibleCollection: ChapterCountCollection | null;
+    visibleAxisIncomplete: number;
+    visibleUnknownLinear: number;
+  }>({
+    generation: -1,
+    structuralCollection: null,
+    structuralIncomplete: 0,
+    visibleCollection: null,
+    visibleAxisIncomplete: 0,
+    visibleUnknownLinear: 0,
+  });
+
+  const clearPendingFlushTimer = useCallback(() => {
+    if (pendingFlushTimerRef.current !== null) {
+      clearTimeout(pendingFlushTimerRef.current);
+      pendingFlushTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPendingFlushTimer();
+      pendingFlushDirtyRef.current = false;
+    };
+  }, [clearPendingFlushTimer]);
+
+  const flushChapterCountsStateNow = useCallback((expectedGeneration: number) => {
+    clearPendingFlushTimer();
+    pendingFlushDirtyRef.current = false;
+    if (!mountedRef.current) return;
+    if (chapterCountsRef.current.generation !== expectedGeneration) return;
+    lastFlushAtRef.current = Date.now();
+    setChapterCountsState(chapterCountsRef.current);
+  }, [chapterCountsRef, clearPendingFlushTimer, setChapterCountsState]);
+
+  const flushPendingCountsOnTeardown = useCallback((jobGeneration: number) => {
+    clearPendingFlushTimer();
+    const wasDirty = pendingFlushDirtyRef.current;
+    pendingFlushDirtyRef.current = false;
+    if (
+      wasDirty &&
+      mountedRef.current &&
+      activeSessionRef.current?.generation === jobGeneration &&
+      chapterCountsRef.current.generation === jobGeneration
+    ) {
+      lastFlushAtRef.current = Date.now();
+      setChapterCountsState(chapterCountsRef.current);
+    }
+  }, [activeSessionRef, chapterCountsRef, clearPendingFlushTimer, setChapterCountsState]);
+
+  const scheduleBackgroundCountsFlush = useCallback((generation: number, immediate: boolean) => {
+    if (immediate) {
+      flushChapterCountsStateNow(generation);
+      return;
+    }
+    pendingFlushDirtyRef.current = true;
+    if (pendingFlushTimerRef.current !== null) return;
+    const now = Date.now();
+    const elapsed = lastFlushAtRef.current > 0 ? now - lastFlushAtRef.current : 0;
+    const delay = lastFlushAtRef.current === 0
+      ? BACKGROUND_COUNT_FLUSH_MS
+      : Math.max(0, BACKGROUND_COUNT_FLUSH_MS - elapsed);
+    if (delay === 0) {
+      flushChapterCountsStateNow(generation);
+      return;
+    }
+    pendingFlushTimerRef.current = setTimeout(() => {
+      pendingFlushTimerRef.current = null;
+      if (!pendingFlushDirtyRef.current) return;
+      flushChapterCountsStateNow(generation);
+    }, delay);
+  }, [flushChapterCountsStateNow]);
+
   const applyCount = useCallback(
     (generation: number, index: number, value: number, source: "estimated" | "measured"): boolean => {
-      const result = applyChapterCount(
-        chapterCountsRef.current,
-        generation,
-        index,
-        value,
-        source,
-      );
+      const previous = chapterCountsRef.current;
+      const result = applyChapterCount(previous, generation, index, value, source);
       if (!result.accepted) return false;
+      const tracking = countTrackingRef.current;
+      if (tracking.generation === generation && tracking.visibleCollection === previous) {
+        if (previous.linear[index]) {
+          const prevItem = previous.counts[index];
+          const activeBook = activeSessionRef.current?.book ?? null;
+          if (prevItem.value === null && (!activeBook || Boolean(spineItemPath(activeBook, index)))) {
+            tracking.visibleAxisIncomplete = Math.max(0, tracking.visibleAxisIncomplete - 1);
+          }
+          if (prevItem.source === "unknown") {
+            tracking.visibleUnknownLinear = Math.max(0, tracking.visibleUnknownLinear - 1);
+          }
+        }
+        tracking.visibleCollection = result.collection;
+      } else {
+        tracking.visibleCollection = null;
+      }
       chapterCountsRef.current = result.collection;
+      clearPendingFlushTimer();
+      pendingFlushDirtyRef.current = false;
+      lastFlushAtRef.current = Date.now();
       setChapterCountsState(result.collection);
       return true;
     },
-    [chapterCountsRef, setChapterCountsState],
+    [activeSessionRef, chapterCountsRef, clearPendingFlushTimer, setChapterCountsState],
   );
 
   const applyCountBatch = useCallback(
     (generation: number, values: readonly (readonly [number, number])[]): void => {
       const active = activeSessionRef.current;
-      if (!active || active.generation !== generation) return;
-      let next = chapterCountsRef.current;
-      let changed = false;
-      for (const [index, value] of values) {
-        // A visible chapter's measured weight wins in memory, but its
-        // structural estimate is still needed for the next open's cache.
-        active.structuralCounts = applyChapterCount(
-          active.structuralCounts, generation, index, value, "estimated",
-        ).collection;
-        const result = applyChapterCount(next, generation, index, value, "estimated");
-        if (!result.accepted) continue;
-        next = result.collection;
-        changed = true;
+      if (!active || active.generation !== generation || values.length === 0) return;
+
+      const tracking = countTrackingRef.current;
+      if (tracking.generation !== generation || tracking.structuralCollection !== active.structuralCounts) {
+        tracking.structuralIncomplete = countIncompleteLinear(active.structuralCounts);
       }
-      if (summarizeLinearCounts(active.structuralCounts, 0).complete) {
-        writeChapterCountCache(active.countCacheKey, next, active.structuralCounts);
+      const structuralResult = applyChapterCountBatch(
+        active.structuralCounts, generation, values, "estimated",
+      );
+      if (structuralResult.accepted) {
+        active.structuralCounts = structuralResult.collection;
+        tracking.structuralIncomplete = Math.max(0, tracking.structuralIncomplete - structuralResult.newlyFilledLinear);
       }
-      if (!changed) return;
-      chapterCountsRef.current = next;
-      setChapterCountsState(next);
+      tracking.structuralCollection = active.structuralCounts;
+
+      const previousVisible = chapterCountsRef.current;
+      if (tracking.generation !== generation || tracking.visibleCollection !== previousVisible) {
+        const progress = countVisibleProgress(previousVisible, active.book);
+        tracking.visibleAxisIncomplete = progress.axisIncomplete;
+        tracking.visibleUnknownLinear = progress.unknownLinear;
+      }
+      const visibleResult = applyChapterCountBatch(previousVisible, generation, values, "estimated");
+      if (visibleResult.accepted) {
+        const nextCounts = visibleResult.collection.counts;
+        const seen = values.length > 1 ? new Set<number>() : null;
+        for (const [index] of values) {
+          if (index < 0 || index >= previousVisible.counts.length) continue;
+          if (!previousVisible.linear[index]) continue;
+          if (seen) {
+            if (seen.has(index)) continue;
+            seen.add(index);
+          }
+          const prevItem = previousVisible.counts[index];
+          if (nextCounts[index] === prevItem) continue;
+          if (prevItem.value === null && Boolean(spineItemPath(active.book, index))) {
+            tracking.visibleAxisIncomplete = Math.max(0, tracking.visibleAxisIncomplete - 1);
+          }
+          if (prevItem.source === "unknown") {
+            tracking.visibleUnknownLinear = Math.max(0, tracking.visibleUnknownLinear - 1);
+          }
+        }
+        chapterCountsRef.current = visibleResult.collection;
+      }
+      tracking.visibleCollection = chapterCountsRef.current;
+      tracking.generation = generation;
+
+      if (tracking.structuralIncomplete === 0 && structuralResult.accepted) {
+        writeChapterCountCache(active.countCacheKey, chapterCountsRef.current, active.structuralCounts);
+      }
+      if (!visibleResult.accepted) return;
+
+      const currentIdx = spineIndexRef.current;
+      const touchedCurrentSpine =
+        currentIdx >= 0 &&
+        currentIdx < chapterCountsRef.current.counts.length &&
+        chapterCountsRef.current.counts[currentIdx] !== previousVisible.counts[currentIdx];
+      const settled = tracking.visibleAxisIncomplete === 0 || tracking.visibleUnknownLinear === 0;
+      scheduleBackgroundCountsFlush(generation, settled || touchedCurrentSpine);
     },
-    [activeSessionRef, chapterCountsRef, setChapterCountsState],
+    [activeSessionRef, chapterCountsRef, scheduleBackgroundCountsFlush],
   );
 
   const applyCountError = useCallback((generation: number, index: number): void => {
-    const result = applyChapterCountError(chapterCountsRef.current, generation, index);
+    const previous = chapterCountsRef.current;
+    const result = applyChapterCountError(previous, generation, index);
     if (!result.accepted) return;
+    const activeBook = activeSessionRef.current?.book ?? null;
+    const tracking = countTrackingRef.current;
+    if (tracking.generation !== generation || tracking.visibleCollection !== previous) {
+      const progress = countVisibleProgress(result.collection, activeBook);
+      tracking.visibleAxisIncomplete = progress.axisIncomplete;
+      tracking.visibleUnknownLinear = progress.unknownLinear;
+      tracking.generation = generation;
+    } else if (previous.linear[index]) {
+      const prevItem = previous.counts[index];
+      if (prevItem.value !== null && (!activeBook || Boolean(spineItemPath(activeBook, index)))) {
+        tracking.visibleAxisIncomplete += 1;
+      }
+      if (prevItem.source === "unknown") {
+        tracking.visibleUnknownLinear = Math.max(0, tracking.visibleUnknownLinear - 1);
+      }
+    }
+    tracking.visibleCollection = result.collection;
     chapterCountsRef.current = result.collection;
-    setChapterCountsState(result.collection);
-  }, [chapterCountsRef, setChapterCountsState]);
+    const settled = tracking.visibleAxisIncomplete === 0 || tracking.visibleUnknownLinear === 0;
+    scheduleBackgroundCountsFlush(generation, settled || index === spineIndexRef.current);
+  }, [activeSessionRef, chapterCountsRef, scheduleBackgroundCountsFlush]);
 
   // 打开书后渐进统计章节字数；同一本书切章不重建该任务。
   useEffect(() => {
@@ -128,10 +313,12 @@ export function useChapterCountAndAxis({
     for (const [index, count] of chapterCountsRef.current.counts.entries()) {
       if (count.source === "estimated") cachedIndices.add(index);
     }
+    const jobGeneration = active.generation;
+    lastFlushAtRef.current = 0;
     const job = createChapterCountJob({
       book,
       server,
-      generation: active.generation,
+      generation: jobGeneration,
       isCurrent: (generation, candidateBook, candidateServer) => {
         const current = activeSessionRef.current;
         return (
@@ -144,12 +331,12 @@ export function useChapterCountAndAxis({
       skipIndices: cachedIndices,
       shouldYield: readerBusy,
       onCounts: (values) => {
-        applyCountBatch(active.generation, values);
+        applyCountBatch(jobGeneration, values);
       },
       onCount: (index, value) => {
-        applyCountBatch(active.generation, [[index, value]]);
+        applyCountBatch(jobGeneration, [[index, value]]);
       },
-      onError: (index) => applyCountError(active.generation, index),
+      onError: (index) => applyCountError(jobGeneration, index),
       onIssue: (message) => {
         setRuntimeIssues((previous) =>
           previous.includes(message) ? previous : [...previous, message],
@@ -160,6 +347,7 @@ export function useChapterCountAndAxis({
     return () => {
       job.cancel();
       if (chapterCountJobRef.current === job) chapterCountJobRef.current = null;
+      flushPendingCountsOnTeardown(jobGeneration);
     };
   }, [
     view,
@@ -169,6 +357,7 @@ export function useChapterCountAndAxis({
     restoreSettled,
     applyCountBatch,
     applyCountError,
+    flushPendingCountsOnTeardown,
     readerBusy,
     activeSessionRef,
     chapterCountJobRef,
@@ -179,24 +368,32 @@ export function useChapterCountAndAxis({
   // 统一固定内容轴：在本次书籍会话第一次得到完整有效 linear 章节权重时冻结一份轴
   useEffect(() => {
     if (view !== "reader" || !book || contentAxisRef.current) return;
-    const linearSpine = book.spine
-      .map((item, idx) => ({ item, idx, path: spineItemPath(book, idx) }))
-      .filter((entry): entry is { item: typeof book.spine[0]; idx: number; path: string } =>
-        entry.item.linear !== false && Boolean(entry.path),
-      );
-    if (linearSpine.length === 0) return;
     const counts = chapterCountsState.counts;
-    const allAvailable = linearSpine.every(({ idx }) => {
+    const spine = book.spine;
+    let hasAnyLinear = false;
+    for (let idx = 0; idx < spine.length; idx += 1) {
+      if (spine[idx].linear === false) continue;
       const c = counts[idx];
-      return c && c.value !== null && Number.isFinite(c.value);
-    });
-    if (!allAvailable) return;
+      if (c && c.value !== null && Number.isFinite(c.value)) {
+        hasAnyLinear = true;
+        continue;
+      }
+      if (spineItemPath(book, idx)) return;
+    }
+    if (!hasAnyLinear) return;
 
-    const inputs: AxisInput[] = linearSpine.map(({ idx, path }) => ({
-      key: `${idx}:${path}`,
-      spineIndex: idx,
-      weight: counts[idx]?.value ?? 0,
-    }));
+    const inputs: AxisInput[] = [];
+    for (let idx = 0; idx < spine.length; idx += 1) {
+      if (spine[idx].linear === false) continue;
+      const path = spineItemPath(book, idx);
+      if (!path) continue;
+      inputs.push({
+        key: `${idx}:${path}`,
+        spineIndex: idx,
+        weight: counts[idx]?.value ?? 0,
+      });
+    }
+    if (inputs.length === 0) return;
     const axis = createContentAxis(inputs);
     contentAxisRef.current = axis;
     setContentAxis(axis);
@@ -254,15 +451,18 @@ export function useChapterCountAndAxis({
         endRatio: seg.end,
       }));
     }
-    const linearSpine = book.spine
-      .map((item, idx) => ({ item, idx }))
-      .filter(({ item }) => item.linear !== false);
-    const count = linearSpine.length;
+    const linearSpineIndices: number[] = [];
+    for (let idx = 0; idx < book.spine.length; idx += 1) {
+      if (book.spine[idx].linear !== false) linearSpineIndices.push(idx);
+    }
+    const count = linearSpineIndices.length;
     if (count <= 1) return [];
-    return linearSpine.map(({ idx }, i) => ({
+    return linearSpineIndices.map((idx, i) => ({
       spineIndex: idx,
       title: chapterLabelForIndex(book, idx),
       positionPct: Math.round((i / (count - 1)) * 100),
+      startRatio: i / count,
+      endRatio: (i + 1) / count,
     }));
   }, [book, contentAxis]);
 

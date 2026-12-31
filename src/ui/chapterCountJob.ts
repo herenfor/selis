@@ -1,5 +1,4 @@
-import { resolveArchiveHref } from "../core/archiveReferences";
-import { resolvePath } from "../core/paths";
+import { spineItemPath } from "../core/book";
 import type { Book } from "../core/types";
 import {
   countStructuralMarkup,
@@ -25,12 +24,17 @@ type IdleWindow = Window & {
   cancelIdleCallback?: (handle: number) => void;
 };
 
+// Keep idle timeout short (60ms) so Android WebView does not stall when BeginMainFrame
+// pauses on a static reading page; active gestures/turns are guarded by shouldYield() + 250ms backoff.
+export const DEFAULT_IDLE_TIMEOUT_MS = 60;
+const DEFAULT_YIELD_BACKOFF_MS = 250;
+
 export function createDefaultIdleScheduler(): IdleScheduler {
   const host = globalThis as unknown as IdleWindow;
   if (typeof host.requestIdleCallback === "function") {
     return {
       request(callback, options) {
-        return host.requestIdleCallback!(callback, options ?? { timeout: 100 });
+        return host.requestIdleCallback!(callback, options ?? { timeout: DEFAULT_IDLE_TIMEOUT_MS });
       },
       cancel(handle) {
         host.cancelIdleCallback?.(handle);
@@ -69,6 +73,8 @@ export interface ChapterCountJobOptions {
   shouldYield?: () => boolean;
   /** Bounded number of chapters handled by one scheduler callback. */
   maxPerSlice?: number;
+  /** Delay before re-scheduling after `shouldYield()` returns true (defaults to 250ms with default scheduler, 0ms with custom scheduler). */
+  yieldBackoffMs?: number;
   /** HTML parser; it receives markup already normalized like the rendered chapter. */
   parse?: (text: string) => Document;
   /** Optional chapter-pipeline Worker client override (for tests). */
@@ -116,12 +122,19 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
     .filter((index) => index >= 0 && !options.skipIndices?.has(index));
   let cursor = 0;
   let scheduled: number | null = null;
-  // Async reads go one chapter per idle slice so foreground chapter loads keep priority.
+  let yieldTimer: ReturnType<typeof setTimeout> | null = null;
+  const yieldBackoffMs = Math.max(
+    0,
+    options.yieldBackoffMs ?? (options.scheduler ? 0 : DEFAULT_YIELD_BACKOFF_MS),
+  );
   const asyncRead = typeof options.server.readTextFor === "function";
   const pipeline = options.pipeline ?? getChapterPipelineClient();
   const useWorkerBatch = !options.parse && pipeline.hasWorker;
   const asyncSlice = asyncRead || useWorkerBatch;
-  const maxPerSlice = Math.max(1, Math.min(4, Math.floor(options.maxPerSlice ?? (asyncRead ? 1 : 4))));
+  // Async Worker batches read up to 4 chapters sequentially (checking shouldYield
+  // before each read so foreground chapter loads keep priority); main-thread async parses stay at 1.
+  const defaultMaxPerSlice = asyncRead && !useWorkerBatch ? 1 : 4;
+  const maxPerSlice = Math.max(1, Math.min(4, Math.floor(options.maxPerSlice ?? defaultMaxPerSlice)));
   /** Exactly one slice runs at a time; a new idle callback is requested only after it settles. */
   let running = false;
 
@@ -143,6 +156,7 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
     const counts: Array<[number, number]> = [];
     const workerItems: CountChapterItem[] = [];
     for (let processed = 0; processed < maxPerSlice && cursor < indices.length; processed++) {
+      if (processed > 0 && options.shouldYield?.()) break;
       const index = indices[cursor++];
       let value: number | null = null;
       let issue: string | undefined;
@@ -153,9 +167,7 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
         if (!manifest) {
           issue = `chapter ${index}: manifest item missing`;
         } else {
-          const path = options.book.archiveReferences
-            ? resolveArchiveHref(options.book.archiveReferences, options.book.opfPath, manifest.href).path
-            : resolvePath(options.book.opfPath, manifest.href);
+          const path = spineItemPath(options.book, index) ?? "";
           const cached = !options.parse ? options.server.cachedStructuralCount?.(path) : undefined;
           if (cached !== undefined) {
             value = cached;
@@ -220,19 +232,32 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
     if (counts.length > 0 && options.onCounts) options.onCounts(counts);
   };
 
+  const scheduleAfterYield = (): void => {
+    if (!current() || cursor >= indices.length || scheduled !== null || yieldTimer !== null || running) return;
+    if (yieldBackoffMs <= 0) {
+      schedule();
+      return;
+    }
+    yieldTimer = globalThis.setTimeout(() => {
+      yieldTimer = null;
+      schedule();
+    }, yieldBackoffMs);
+  };
+
   const schedule = (): void => {
-    if (!current() || cursor >= indices.length || scheduled !== null || running) return;
+    if (!current() || cursor >= indices.length || scheduled !== null || yieldTimer !== null || running) return;
     scheduled = scheduler.request(() => {
       scheduled = null;
       if (!current() || running) return;
       if (options.shouldYield?.()) {
-        schedule();
+        scheduleAfterYield();
         return;
       }
       running = true;
       const settle = (): void => {
         running = false;
-        schedule();
+        if (options.shouldYield?.()) scheduleAfterYield();
+        else schedule();
       };
       if (!asyncSlice) {
         // Sync source: the whole slice already ran inside runSlice's first tick.
@@ -243,7 +268,7 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
       void runSlice()
         .catch(() => { /* per-chapter errors are reported above; cancellation is silent */ })
         .finally(settle);
-    }, { timeout: 100 });
+    }, { timeout: DEFAULT_IDLE_TIMEOUT_MS });
   };
 
   const cancel = (): void => {
@@ -252,6 +277,10 @@ export function createChapterCountJob(options: ChapterCountJobOptions): { cancel
     if (scheduled !== null) {
       scheduler.cancel(scheduled);
       scheduled = null;
+    }
+    if (yieldTimer !== null) {
+      globalThis.clearTimeout(yieldTimer);
+      yieldTimer = null;
     }
   };
   schedule();

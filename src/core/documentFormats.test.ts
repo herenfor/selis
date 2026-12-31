@@ -136,7 +136,48 @@ describe("original document formats", () => {
 });
 
 describe("PDF reading", () => {
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        delete (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker;
+    });
+
+    function createWorkerStubs() {
+        const workers: Array<{
+            url: string | URL;
+            options?: WorkerOptions;
+            terminate: ReturnType<typeof vi.fn>;
+            emit(type: "error" | "messageerror", event?: Partial<ErrorEvent>): void;
+        }> = [];
+        class FakeWorker extends EventTarget {
+            url: string | URL;
+            options?: WorkerOptions;
+            terminate = vi.fn();
+            constructor(url: string | URL, options?: WorkerOptions) {
+                super();
+                this.url = url;
+                this.options = options;
+                workers.push(this);
+            }
+            emit(type: "error" | "messageerror", event: Partial<ErrorEvent> = {}) {
+                const dispatched = new Event(type);
+                if (typeof event.message === "string") {
+                    Object.defineProperty(dispatched, "message", { value: event.message });
+                }
+                this.dispatchEvent(dispatched);
+            }
+        }
+        const pdfWorkerDestroy = vi.fn();
+        class FakePDFWorker {
+            port?: Worker;
+            destroy = pdfWorkerDestroy;
+            constructor(params?: { port?: Worker }) {
+                this.port = params?.port;
+            }
+            static create = vi.fn((params?: { port?: Worker }) => new FakePDFWorker(params));
+        }
+        return { FakeWorker, FakePDFWorker, workers, pdfWorkerDestroy };
+    }
 
     function pdfHarness(boxes: number[][], ranges = false) {
         const blob = new Blob(["image"], { type: "image/png" });
@@ -158,13 +199,13 @@ describe("PDF reading", () => {
                     range.requestDataRange(page * 65536, (page + 1) * 65536);
                 });
                 return { view: boxes[page - 1], getViewport: () => ({ width: 600, height: 800 }),
-                    render: () => ({ promise: Promise.resolve() }), cleanup: () => {} };
+                    render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }), cleanup: () => {} };
             },
         }) }));
         const pdf = { getDocument, GlobalWorkerOptions: {}, PDFDataRangeTransport: Transport };
         const source = { length: 3 * 65536, read: vi.fn<PdfSource["read"]>(async (begin, end) => new Uint8Array(end - begin)), close: vi.fn() };
         const open = () => loadPdfBook(source, "test.pdf", async () => pdf as unknown as typeof import("pdfjs-dist"));
-        return { open, source, destroy, getDocument, createElement, blob };
+        return { open, source, destroy, getDocument, createElement, blob, pdf };
     }
 
     it("rejects a zero-page PDF and releases its source", async () => {
@@ -197,6 +238,186 @@ describe("PDF reading", () => {
         expect(source.read).toHaveBeenCalledWith(131072, 196608);
         disposeBook(book);
         expect(source.close).toHaveBeenCalledOnce();
+    });
+
+    it("rejects immediately instead of hanging when the PDF worker crashes during open", async () => {
+        const { FakeWorker, FakePDFWorker, workers, pdfWorkerDestroy } = createWorkerStubs();
+        vi.stubGlobal("Worker", FakeWorker);
+        const { open, source, getDocument, pdf } = pdfHarness([[0, 0, 600, 800]]);
+        Object.assign(pdf, { PDFWorker: FakePDFWorker });
+        const destroy = vi.fn(() => new Promise<void>(() => {}));
+        getDocument.mockImplementationOnce(() => ({
+            destroy,
+            promise: new Promise(() => {}),
+        }));
+
+        const opening = open();
+        await vi.waitFor(() => expect(workers).toHaveLength(1));
+        expect(workers[0].url).toBe("https://reader.test/pdfjs/pdf.worker.min.mjs");
+        expect(workers[0].options).toEqual({ type: "module" });
+        expect(FakePDFWorker.create).toHaveBeenCalledWith({ port: workers[0] });
+
+        workers[0].emit("error", { message: "Uncaught TypeError: Promise.try is not a function" });
+        await expect(opening).rejects.toThrow("PDF 解析进程异常：Uncaught TypeError: Promise.try is not a function");
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(pdfWorkerDestroy).toHaveBeenCalledOnce();
+        expect(source.close).toHaveBeenCalledOnce();
+    });
+
+    it("recovers with a fresh worker when a PDF worker crashes during page rendering", async () => {
+        const { FakeWorker, FakePDFWorker, workers, pdfWorkerDestroy } = createWorkerStubs();
+        vi.stubGlobal("Worker", FakeWorker);
+        const { open, source, getDocument, blob, pdf } = pdfHarness([[0, 0, 600, 800], [0, 0, 600, 800]]);
+        Object.assign(pdf, { PDFWorker: FakePDFWorker });
+        const cancel = vi.fn();
+        let attempt = 0;
+        getDocument.mockImplementation(() => {
+            const currentAttempt = ++attempt;
+            return {
+                destroy: vi.fn(async () => {}),
+                promise: Promise.resolve({
+                    numPages: 2,
+                    getOutline: async () => [],
+                    async getPage() {
+                        if (currentAttempt === 1) {
+                            return {
+                                view: [0, 0, 600, 800],
+                                getViewport: () => ({ width: 600, height: 800 }),
+                                render: () => ({ promise: new Promise<void>(() => {}), cancel }),
+                                cleanup: () => {},
+                            };
+                        }
+                        return {
+                            view: [0, 0, 600, 800],
+                            getViewport: () => ({ width: 600, height: 800 }),
+                            render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+                            cleanup: () => {},
+                        };
+                    },
+                }),
+            };
+        });
+
+        const book = await open();
+        const signal = new AbortController().signal;
+        const firstPage = book.pdfPage!(0, signal);
+        await vi.waitFor(() => expect(workers).toHaveLength(1));
+        await Promise.resolve();
+        workers[0].emit("messageerror");
+
+        await expect(firstPage).rejects.toThrow("PDF 解析进程异常，请重试");
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(pdfWorkerDestroy).toHaveBeenCalledOnce();
+        expect(source.close).not.toHaveBeenCalled();
+
+        await expect(book.pdfPage!(1, signal)).resolves.toBe(blob);
+        expect(workers).toHaveLength(2);
+        disposeBook(book);
+        await vi.waitFor(() => expect(workers[1].terminate).toHaveBeenCalledOnce());
+        expect(source.close).toHaveBeenCalledOnce();
+    });
+
+    it("rejects with a timeout error and terminates a silently stalled open or page render", async () => {
+        vi.useFakeTimers();
+        const { FakeWorker, FakePDFWorker, workers } = createWorkerStubs();
+        vi.stubGlobal("Worker", FakeWorker);
+        const { open, source, getDocument, blob, pdf } = pdfHarness([[0, 0, 600, 800]]);
+        Object.assign(pdf, { PDFWorker: FakePDFWorker });
+
+        getDocument.mockImplementationOnce(() => ({
+            destroy: vi.fn(() => new Promise<void>(() => {})),
+            promise: new Promise(() => {}),
+        }));
+        const stalledOpen = open();
+        const openExpectation = expect(stalledOpen).rejects.toThrow("PDF 打开超时");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await openExpectation;
+        expect(workers[0].terminate).toHaveBeenCalledOnce();
+        expect(source.close).toHaveBeenCalledOnce();
+
+        source.close.mockClear();
+        const cancel = vi.fn();
+        let pageCalls = 0;
+        getDocument.mockImplementation(() => ({
+            destroy: vi.fn(async () => {}),
+            promise: Promise.resolve({
+                numPages: 1,
+                getOutline: async () => [],
+                async getPage() {
+                    if (++pageCalls === 1) {
+                        return {
+                            view: [0, 0, 600, 800],
+                            getViewport: () => ({ width: 600, height: 800 }),
+                            render: () => ({ promise: new Promise<void>(() => {}), cancel }),
+                            cleanup: () => {},
+                        };
+                    }
+                    return {
+                        view: [0, 0, 600, 800],
+                        getViewport: () => ({ width: 600, height: 800 }),
+                        render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+                        cleanup: () => {},
+                    };
+                },
+            }),
+        }));
+
+        const book = await open();
+        const signal = new AbortController().signal;
+        const stalledPage = book.pdfPage!(0, signal);
+        const pageExpectation = expect(stalledPage).rejects.toThrow("PDF 页面渲染超时");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await pageExpectation;
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(workers[1].terminate).toHaveBeenCalledOnce();
+        expect(source.close).not.toHaveBeenCalled();
+
+        await expect(book.pdfPage!(0, signal)).resolves.toBe(blob);
+        expect(workers).toHaveLength(3);
+        disposeBook(book);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(workers[2].terminate).toHaveBeenCalledOnce();
+    });
+
+    it("polyfills Promise.withResolvers and preloads the main-thread worker on older WebViews", async () => {
+        const originalWithResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers");
+        Reflect.deleteProperty(Promise, "withResolvers");
+        try {
+            const { FakeWorker, FakePDFWorker, workers } = createWorkerStubs();
+            vi.stubGlobal("Worker", FakeWorker);
+            const { source, pdf } = pdfHarness([[0, 0, 600, 800]]);
+            Object.assign(pdf, { PDFWorker: FakePDFWorker });
+            const loadedUrls: string[] = [];
+            const book = await loadPdfBook(source, "legacy.pdf", async (url) => {
+                loadedUrls.push(url);
+                if (url.endsWith("pdf.worker.min.mjs")) {
+                    (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = { WorkerMessageHandler: {} };
+                }
+                return pdf as unknown as typeof import("pdfjs-dist");
+            });
+            const promiseCtor = Promise as PromiseConstructor & {
+                withResolvers?: <T>() => {
+                    promise: Promise<T>;
+                    resolve: (value: T | PromiseLike<T>) => void;
+                    reject: (reason?: unknown) => void;
+                };
+            };
+            expect(typeof promiseCtor.withResolvers).toBe("function");
+            const deferred = promiseCtor.withResolvers!<number>();
+            deferred.resolve(42);
+            await expect(deferred.promise).resolves.toBe(42);
+            expect(loadedUrls).toEqual([
+                "https://reader.test/pdfjs/pdf.min.mjs",
+                "https://reader.test/pdfjs/pdf.worker.min.mjs",
+            ]);
+            expect(workers).toHaveLength(0);
+            disposeBook(book);
+        } finally {
+            if (originalWithResolvers) {
+                Object.defineProperty(Promise, "withResolvers", originalWithResolvers);
+            }
+        }
     });
 
     it("reads a large PDF range in bounded IPC chunks without closing the session", async () => {

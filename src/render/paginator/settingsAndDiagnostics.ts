@@ -123,6 +123,22 @@ export interface SettingsAndDiagnosticsHost {
 
 export function updatePaginatorTheme(host: SettingsAndDiagnosticsHost, theme: Theme): boolean {
   host.settings = { ...host.settings, theme };
+  if (!host.themeController && host.contentDoc && host.isDisplayReady) {
+    try {
+      host.themeController = createReaderTheme({
+        doc: host.contentDoc,
+        theme,
+        userOwnsColor: host.userOwnsColorForDocument(host.contentDoc),
+      });
+      if (host.noteHighlightGroups.length > 0) {
+        writeNoteHighlightStyle(host.contentDoc, buildNoteHighlightCss(host.noteHighlightGroups, theme));
+      }
+      return true;
+    } catch {
+      host.themeController = null;
+      return false;
+    }
+  }
   if (host.themeController) {
     try {
       host.themeController.update(theme);

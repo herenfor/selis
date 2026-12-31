@@ -583,5 +583,52 @@ describe("Zen UI SidebarDrawer 组件与交互契约（Packet B）", () => {
         await dom.dispose();
       }
     });
+
+    it("skips redundant getComputedStyle re-measurement on initial no-op ResizeObserver callback for a 2,239-item TOC", async () => {
+      const bigToc: TocNode[] = Array.from({ length: 2239 }, (_, i) => ({
+        label: `第${i + 1}章`,
+        href: `c${i}.xhtml`,
+        children: [],
+      }));
+      const getStyle = vi.fn(() => ({ height: "32px", boxSizing: "border-box", transform: "none" }));
+      const dom = createReactDomHarness({ animationFrames: 0, computedStyle: getStyle, matchMedia: () => false });
+      const callbacks: ResizeObserverCallback[] = [];
+      class ManualResizeObserver {
+        constructor(cb: ResizeObserverCallback) { callbacks.push(cb); }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+      dom.define(dom.window, "ResizeObserver", { value: ManualResizeObserver, writable: true });
+      dom.metrics(dom.window.HTMLElement.prototype, { clientWidth: 320, clientHeight: 600, offsetTop: 8 });
+      try {
+        await dom.render(createElement(SidebarDrawer, {
+          ...baseProps,
+          toc: bigToc,
+          activeHref: "c100.xhtml",
+        }));
+        const pane = dom.container.querySelector<HTMLElement>(".sidebar-toc-pane")!;
+        expect(getStyle).toHaveBeenCalledTimes(1);
+
+        // Initial ResizeObserver notification with identical dimensions must NOT re-measure.
+        await dom.run(() => {
+          for (const cb of callbacks) {
+            cb([{ target: pane, contentRect: { width: 320, height: 600 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+          }
+        });
+        expect(getStyle).toHaveBeenCalledTimes(1);
+
+        // An actual pane height change DOES re-measure.
+        await dom.run(() => {
+          for (const cb of callbacks) {
+            cb([{ target: pane, contentRect: { width: 320, height: 720 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+          }
+        });
+        expect(getStyle).toHaveBeenCalledTimes(2);
+      } finally {
+        await dom.dispose();
+      }
+    });
   });
 });

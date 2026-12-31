@@ -15,22 +15,47 @@ export interface TocIndex {
   nested: boolean;
 }
 
+const tocIndexCache = new WeakMap<readonly TocNode[], { length: number; index: TocIndex }>();
+
 /** Index original nodes once; filtering must not manufacture another node identity. */
 export function indexToc(nodes: readonly TocNode[]): TocIndex {
-  const entries: IndexedTocNode[] = [], paths: TocIndex["paths"] = new Map();
-  const walk = (nodes: readonly TocNode[], parent?: IndexedTocNode): IndexedTocNode[] => nodes.map((node, i) => {
-    const entry: IndexedTocNode = { key: parent ? `${parent.key}.${i}` : String(i), node, level: parent ? parent.level + 1 : 0, parent, children: [] };
-    entries.push(entry);
-    const href = splitHref(node.href);
-    let group = paths.get(href.path);
-    if (!group) { group = { first: entry, anchors: new Map() }; paths.set(href.path, group); }
-    if (!href.anchor && !group.start) group.start = entry;
-    if (!group.anchors.has(href.anchor)) group.anchors.set(href.anchor, entry);
-    entry.children = walk(node.children, entry);
-    return entry;
-  });
+  const cached = tocIndexCache.get(nodes);
+  if (cached && cached.length === nodes.length) return cached.index;
+  const entries: IndexedTocNode[] = [];
+  const paths: TocIndex["paths"] = new Map();
+  let nested = false;
+  const walk = (list: readonly TocNode[], parent?: IndexedTocNode): IndexedTocNode[] => {
+    const out = new Array<IndexedTocNode>(list.length);
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      const entry: IndexedTocNode = {
+        key: parent ? `${parent.key}.${i}` : String(i),
+        node,
+        level: parent ? parent.level + 1 : 0,
+        parent,
+        children: [],
+      };
+      entries.push(entry);
+      const href = splitHref(node.href);
+      let group = paths.get(href.path);
+      if (!group) {
+        group = { first: entry, anchors: new Map() };
+        paths.set(href.path, group);
+      }
+      if (!href.anchor && !group.start) group.start = entry;
+      if (!group.anchors.has(href.anchor)) group.anchors.set(href.anchor, entry);
+      if (node.children.length > 0) {
+        nested = true;
+        entry.children = walk(node.children, entry);
+      }
+      out[i] = entry;
+    }
+    return out;
+  };
   const roots = walk(nodes);
-  return { roots, entries, paths, nested: entries.some(e => e.children.length > 0) };
+  const index: TocIndex = { roots, entries, paths, nested };
+  tocIndexCache.set(nodes, { length: nodes.length, index });
+  return index;
 }
 
 export function activeTocEntry(index: TocIndex, href?: string): IndexedTocNode | undefined {
@@ -95,6 +120,15 @@ export interface TocRow {
 
 export function visibleTocRows(index: TocIndex, expanded: ReadonlySet<string>, filter: string): TocRow[] {
   const query = filter.trim().toLowerCase();
+  if (!query && !index.nested) {
+    const roots = index.roots;
+    const len = roots.length;
+    const rows = new Array<TocRow>(len);
+    for (let i = 0; i < len; i += 1) {
+      rows[i] = { entry: roots[i], parent: false, open: false, position: i + 1, siblings: len };
+    }
+    return rows;
+  }
   let included: Set<IndexedTocNode> | undefined;
   if (query) {
     included = new Set();
@@ -118,8 +152,13 @@ export function visibleTocRows(index: TocIndex, expanded: ReadonlySet<string>, f
 }
 
 export function tocOffsets(rows: readonly TocRow[], heights: readonly number[]): number[] {
-  const offsets = [0];
-  for (const row of rows) offsets.push(offsets[offsets.length - 1] + heights[Math.min(row.entry.level, 3)]);
+  const offsets = new Array<number>(rows.length + 1);
+  offsets[0] = 0;
+  let acc = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    acc += heights[Math.min(rows[i].entry.level, 3)];
+    offsets[i + 1] = acc;
+  }
   return offsets;
 }
 

@@ -3609,7 +3609,7 @@ describe("contained block and media min-width clamping", () => {
 
     paginator.applyContainedBlockWidth();
 
-    expect(listRects).toHaveBeenCalledTimes(2); // one read per wave, not one per item
+    expect(listRects).toHaveBeenCalledTimes(1); // single wave read; non-overflowing siblings fast-skip via parentBudget
     expect(last.style.getPropertyValue("max-width")).toBe("260px");
     expect((list.firstElementChild as HTMLElement).style.getPropertyValue("max-width")).toBe("");
   });

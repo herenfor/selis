@@ -108,4 +108,20 @@ describe("TOC position inside one file (ER-0145)", () => {
     expect(tocAnchorKey(encoded, "nope")).toBeUndefined();
     expect(tocAnchorKey(encoded, undefined)).toBeUndefined();
   });
+
+  it("reuses cached TocIndex for the same toc array and handles 2,239 flat entries cleanly", () => {
+    const flatToc = Array.from({ length: 2239 }, (_, i) => node(`第${i + 1}章`, `ch${i}.xhtml`));
+    const first = indexToc(flatToc);
+    const second = indexToc(flatToc);
+    expect(second).toBe(first);
+    expect(first.nested).toBe(false);
+    expect(first.entries).toHaveLength(2239);
+    const rows = visibleTocRows(first, new Set(), "");
+    expect(rows).toHaveLength(2239);
+    expect(rows[0]).toMatchObject({ parent: false, open: false, position: 1, siblings: 2239 });
+    expect(rows[2238]).toMatchObject({ parent: false, open: false, position: 2239, siblings: 2239 });
+    const offsets = tocOffsets(rows, [32, 32, 32, 32]);
+    expect(offsets).toHaveLength(2240);
+    expect(offsets[2239]).toBe(2239 * 32);
+  });
 });

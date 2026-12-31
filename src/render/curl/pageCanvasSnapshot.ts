@@ -2,6 +2,13 @@ import { parseRgba } from "../darkThemeContrast";
 import { pageAxisSign, readPageScroll, type PageProgression } from "../pagedDirection";
 import { paperBackground } from "../pageOverlay";
 import { pixelSize } from "./curlGeometry";
+import {
+  advanceCulledListChild,
+  buildDisplayNoneHintMatcher,
+  consumeListItemOrdinal,
+  createOrderedListCounter,
+  paintListItemMarker,
+} from "./snapshotListMarker";
 
 export interface PageCanvasSnapshotInput {
   readonly viewer: HTMLElement;
@@ -55,6 +62,7 @@ interface PaintContext {
   readonly contentWidth: number;
   readonly contentHeight: number;
   readonly allowBinarySearch: boolean;
+  readonly mayHaveStyleDisplayNone: (el: Element) => boolean;
   lastFont: string;
   lastLang: string;
 }
@@ -337,7 +345,8 @@ function hasTemporaryOverlayMarker(el: Element, tag = el.tagName?.toUpperCase() 
     if (className.includes("reader-")) return true;
     if (el.attributes) {
       for (let i = 0; i < el.attributes.length; i++) {
-        if (el.attributes[i].name.startsWith("data-reader-")) return true;
+        const attrName = el.attributes[i].name;
+        if (attrName === "data-reader" || attrName.startsWith("data-reader-")) return true;
       }
     }
   }
@@ -1979,6 +1988,15 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: stri
   const startIndex = range ? range.start : 0;
   let consecutivePast = 0;
 
+  const listCounter = createOrderedListCounter(
+    parent,
+    parentStyle,
+    children,
+    startIndex,
+    p.win,
+    p.mayHaveStyleDisplayNone,
+  );
+
   for (let i = startIndex; i < children.length; i++) {
     const child = children[i];
     if (child.nodeType === 3) {
@@ -2001,10 +2019,16 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: stri
       continue;
     }
     consecutivePast = 0;
-    if (cull === "cull") continue;
+    if (cull === "cull") {
+      if (listCounter) {
+        advanceCulledListChild(listCounter, el, tag, p.win, p.mayHaveStyleDisplayNone);
+      }
+      continue;
+    }
 
     const cs = (p.win?.getComputedStyle?.(el) as ExtendedStyle | undefined) ?? parentStyle;
     if (cs.display === "none") continue;
+    const itemOrdinal = consumeListItemOrdinal(listCounter, el, tag, cs.display);
     const elLang = readElementLang(el) || parentLang;
 
     const opacity = cs.opacity !== undefined && cs.opacity !== "" ? Number.parseFloat(cs.opacity) : 1;
@@ -2021,6 +2045,29 @@ function walkChildren(parent: Node, parentStyle: ExtendedStyle, parentLang: stri
       if (visible) {
         paintElementBox(el, cs, p);
         paintMediaElement(el, cs, p);
+        if (cs.display === "list-item") {
+          paintListItemMarker({
+            el,
+            cs,
+            ordinal: itemOrdinal,
+            ctx: p.ctx,
+            probeRange: p.probeRange,
+            shiftX: p.shiftX,
+            contentOffsetX: p.contentOffsetX,
+            contentOffsetY: p.contentOffsetY,
+            contentWidth: p.contentWidth,
+            contentHeight: p.contentHeight,
+            cullMargin: CULL_MARGIN,
+            toBoxRect,
+            collectNonEmptyRects,
+            isRectVisible,
+            prepareTextAndBaseline: (fontSizePx) => {
+              setLangIfChanged(p, elLang);
+              setFontIfChanged(p, buildFontString(cs));
+              return measureBlinkBaseline(p, cs, p.lastFont, fontSizePx, false, elLang);
+            },
+          });
+        }
       }
       if (el.childNodes && el.childNodes.length > 0) {
         walkChildren(el, cs, elLang, p);
@@ -2246,12 +2293,19 @@ export function rasterizePageToCanvas(
   const outCtx = read2dContext(outCanvas);
   if (!outCtx) return null;
 
-  // Canvas 2D resolves `ctx.font` strictly against `canvas.ownerDocument.fonts`.
-  // When `outCanvas` lives in another document (e.g., outer app shell vs EPUB iframe),
-  // paint onto a cached per-chapter scratch canvas owned by the live `doc` so embedded
-  // `@font-face` fonts match live DOM glyph metrics, then blit into `outCanvas`.
-  const docScratch =
-    outCanvas.ownerDocument !== doc ? acquireDocumentCanvas(doc, size.width, size.height) : null;
+  // Canvas 2D resolves `ctx.font` strictly against `canvas.ownerDocument.fonts`
+  // and falls back to `canvas.ownerDocument` locale when `ctx.lang` is absent.
+  // Keep a cached per-chapter scratch canvas when the chapter registers
+  // `@font-face` rules (`doc.fonts.size > 0`) OR when `ctx.lang` is unavailable
+  // and the chapter's document language differs from `outCanvas`'s document
+  // (preventing Han-unification drift on ja/zh-Hant books). Otherwise paint
+  // directly onto `outCanvas` to avoid a full-viewport 8 MiB `drawImage` blit.
+  const hasDocFonts = typeof doc.fonts?.size === "number" ? doc.fonts.size > 0 : true;
+  const docLang = (doc.documentElement?.lang ?? "").trim().toLowerCase();
+  const outDocLang = (outCanvas.ownerDocument?.documentElement?.lang ?? "").trim().toLowerCase();
+  const needsDocLangCanvas = !("lang" in outCtx) && docLang !== outDocLang;
+  const needsDocScratch = outCanvas.ownerDocument !== doc && (hasDocFonts || needsDocLangCanvas);
+  const docScratch = needsDocScratch ? acquireDocumentCanvas(doc, size.width, size.height) : null;
   const canvas = docScratch ? docScratch.canvas : outCanvas;
   const ctx = docScratch ? docScratch.ctx : outCtx;
   const drawDoc = canvas.ownerDocument ?? doc;
@@ -2324,6 +2378,7 @@ export function rasterizePageToCanvas(
           contentWidth,
           contentHeight,
           allowBinarySearch: documentAllowsBinarySearchCull(doc, viewer),
+          mayHaveStyleDisplayNone: buildDisplayNoneHintMatcher(doc),
           lastFont: "",
           lastLang: "",
         };

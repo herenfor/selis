@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyChapterCount,
+  applyChapterCountBatch,
   applyChapterCountError,
   computeProgressPct,
   createChapterCountCollection,
@@ -78,5 +79,27 @@ describe("chapter count collection", () => {
     expect(measuredChapterWeight(0, 1, 3)).toBe(3000);
     expect(measuredChapterWeight(12, 1, 3)).toBe(12);
     expect(measuredChapterWeight(0, 0, 3)).toBe(0);
+  });
+
+  it("applies chapter count batches in a single copy and tracks newlyFilledLinear accurately", () => {
+    const initial = createChapterCountCollection(5, [true, false, true, true]);
+    const measured = applyChapterCount(initial, 5, 0, 500, "measured").collection;
+    const batch = applyChapterCountBatch(
+      measured,
+      5,
+      [[0, 999], [1, 100], [2, 300], [2, 350], [3, 400], [99, 10]],
+      "estimated",
+    );
+    expect(batch.accepted).toBe(true);
+    // Index 0 kept measured (500); index 1 is non-linear; indices 2 (deduped) & 3 transitioned null -> finite.
+    expect(batch.newlyFilledLinear).toBe(2);
+    expect(batch.collection.counts[0]).toEqual({ value: 500, source: "measured" });
+    expect(batch.collection.counts[1]).toEqual({ value: 100, source: "estimated" });
+    expect(batch.collection.counts[2]).toEqual({ value: 350, source: "estimated" });
+    expect(batch.collection.counts[3]).toEqual({ value: 400, source: "estimated" });
+    // Stale generation is ignored with zero copy.
+    const stale = applyChapterCountBatch(batch.collection, 6, [[2, 1]], "estimated");
+    expect(stale.accepted).toBe(false);
+    expect(stale.collection).toBe(batch.collection);
   });
 });
