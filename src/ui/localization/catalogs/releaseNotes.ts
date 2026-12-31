@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.1.1.1.listMarkerOverflowCompat": "修复部分书籍自带超长编号目录或零缩进列表在分页阅读时，左边序号被裁切、下一页序号渗到右边缘的问题（#84）：现自动收拢溢出列表序号，翻页动画过程中编号也清晰可见，同时保留正常列表原有缩进排版。",
+  "releaseNotes.1.1.1.multiChapterPerfAndProgress": "大幅提升两千章以上超长书籍与百页超大单章的操作流畅度（#84）：开书后的全书进度统计提速至约 3 倍且后台静默完成、不再拖慢翻页或打开排版设置，进章等待更短、长目录打开与拖拽更轻快，进度统计完成前底栏也不再错显异常百分比。",
+  "releaseNotes.1.1.1.androidPdfWebViewCompat": "修复部分旧版 Android System WebView 手机打开本地 PDF 时一直停在「加载中」的问题（#84）：换用全版本兼容的离线 PDF 解析组件，并补齐异常与超时保护，遇到异常文件会及时清晰提示而不再无限转圈。",
+
   "releaseNotes.1.1.0.mobileFooterRedesignAndMemory": "重排移动端阅读底栏并新增展开态记忆（#84）：收起态将前进／后退历史按钮压缩为紧凑图标，底部新增防误触 3px 只读进度条，保证进度文案（含剩余页数／剩余字数）、电量与展开键在窄屏下永不被挤压或顶出屏幕；展开态增设独立跳转历史行优雅截断长章节名，并记忆展开／收起偏好，连续跳转无需重复点开。",
   "releaseNotes.1.1.0.tocDraggableScrollbar": "导航目录新增可手拉与鼠标直拖的覆盖式快速滚动条（#84）：拖拽滑块实时浮现章节标题与序号预览气泡，支持 2,000+ 章超长目录瞬间定位且不与侧滑关抽屉冲突，固定左侧边栏模式自动避让拖宽手柄；同步消除长目录滚动时的冗余尺寸监听与重排卡顿。",
   "releaseNotes.1.1.0.hugeChapterDriftAndPerf": "修复百页级超大单章（如数千条链接的合集总目录）在末段出现水平列偏移及全局卡顿的问题（#84）：针对非整数缩放屏做物理像素对齐与多列步距实测校准（单／双栏末页零偏移），彻底消除大章进章、翻页、开排版设置与滑目录时的 O(N²) 样式重排与快照遍历瓶颈，并对超大离屏章及时回收内存。",

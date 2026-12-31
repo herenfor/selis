@@ -9,7 +9,7 @@ import * as shelf from "./ui/shelf";
 
 const root = {} as HTMLElement;
 const buildInfo = {
-  version: "1.1.0",
+  version: "1.1.1",
   edition: APP_EDITION,
   protocolVersion: 1 as const,
   target: "x86_64-pc-windows-msvc",
