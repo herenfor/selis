@@ -1,5 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { animateShelfLevelTransition, useShelfCardFlip } from "../../features/shelf";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type RefObject } from "react";
+import {
+  animateShelfLevelTransition,
+  classifyShelfLevelTransition,
+  useShelfCardFlip,
+  type ShelfLevelDescriptor,
+  type ShelfLevelNavigationIntent,
+} from "../../features/shelf";
 import { ShelfVirtualGroupCard } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
 import type { ShelfStyleMode } from "../../features/shelf/shelfStylePreference";
@@ -52,6 +58,8 @@ interface ContentProps {
   cloudTransferRunning: boolean;
   cloudOnlyCount: number;
   openSync(): void;
+  spaceKey?: string;
+  navIntentRef?: MutableRefObject<ShelfLevelNavigationIntent>;
 }
 
 function LetterRail({ data, geometry, shelfViewRef }: Pick<ContentProps, "data" | "shelfViewRef"> & { geometry: ShelfGridGeometry | null }) {
@@ -94,9 +102,14 @@ function LetterRail({ data, geometry, shelfViewRef }: Pick<ContentProps, "data" 
   </>;
 }
 
-function useLevelScroll(shelfViewRef: RefObject<HTMLDivElement>, levelKey: string, depth: number, remeasure: () => void) {
+function useLevelScroll(
+  shelfViewRef: RefObject<HTMLDivElement>,
+  level: ShelfLevelDescriptor,
+  navIntentRef: MutableRefObject<ShelfLevelNavigationIntent> | undefined,
+  remeasure: () => void,
+) {
   const page = useRef<HTMLDivElement>(null);
-  const lastLevel = useRef({ key: levelKey, depth });
+  const lastLevel = useRef<ShelfLevelDescriptor>(level);
   const offsets = useRef(new Map<string, number>());
   const liveTop = useRef(0);
   useEffect(() => {
@@ -108,41 +121,72 @@ function useLevelScroll(shelfViewRef: RefObject<HTMLDivElement>, levelKey: strin
   }, [shelfViewRef]);
   useLayoutEffect(() => {
     const last = lastLevel.current;
-    lastLevel.current = { key: levelKey, depth };
-    if (last.key === levelKey) return;
+    lastLevel.current = level;
+    const intent = navIntentRef?.current ?? "auto";
+    if (navIntentRef) navIntentRef.current = "auto";
+    if (last.levelKey === level.levelKey) return;
+    const transition = classifyShelfLevelTransition(last, level, intent);
     const scroller = shelfViewRef.current;
-    const back = depth < last.depth;
     if (scroller) {
       // Scroll events arrive asynchronously: liveTop still holds the old level's unclamped position.
-      offsets.current.set(last.key, liveTop.current);
-      if (!back) offsets.current.delete(levelKey);
-      liveTop.current = back ? offsets.current.get(levelKey) ?? 0 : 0;
+      if (transition === "back") {
+        offsets.current.set(last.levelKey, liveTop.current);
+        liveTop.current = offsets.current.get(level.levelKey) ?? 0;
+      } else if (transition === "forward") {
+        offsets.current.set(last.levelKey, liveTop.current);
+        offsets.current.delete(level.levelKey);
+        liveTop.current = 0;
+      } else {
+        if (last.spaceKey !== level.spaceKey) offsets.current.clear();
+        else offsets.current.delete(level.levelKey);
+        liveTop.current = 0;
+      }
       scroller.scrollTop = liveTop.current;
     }
     const el = page.current;
     if (!el) return;
-    const anim = animateShelfLevelTransition(el, back ? "back" : "forward", remeasure);
+    if (transition !== "forward" && transition !== "back") {
+      el.removeAttribute("data-level-nav");
+      delete el.dataset.shelfAnimating;
+      return;
+    }
+    const anim = animateShelfLevelTransition(el, transition, remeasure);
     return () => { anim?.cancel(); delete el.dataset.shelfAnimating; };
-  }, [levelKey, depth, remeasure, shelfViewRef]);
+  }, [level, navIntentRef, remeasure, shelfViewRef]);
   return page;
 }
 
 export function ShelfContentStage({ shelf, data, custom, selection, provider, shelfStyle, shelfViewRef, virtualizer, draggedEntry, dropTarget,
   openMenuKey, requestMenu, onLongPress, onOpen, onOpenFolder, onToggleFavorite, spatialToolsHost, blocked, exitSpatial,
-  setScope, showDialog, importHere, cloudTransferRunning, cloudOnlyCount, openSync }: ContentProps) {
+  setScope, showDialog, importHere, cloudTransferRunning, cloudOnlyCount, openSync, spaceKey = "", navIntentRef }: ContentProps) {
   const { t } = useUiText();
   const { scope, spatial, viewMode, grouping, visible, items, gridFolderCount, visibleFolders, folderSubtreeBooksMap,
     currentFolder, folderIndex, sort, setSort, query, setQuery, narrowedByFilters, clearShelfFilters, canOrganize, organization } = data;
   const { selectedIds, setSelectedIds, selectedEmptyFolderIds, selectionMode, toggleSelected, toggleFolderSelected } = selection;
   const { activeCustomShelf: saved, setCustomShelfDialog, leaveCustomShelf } = custom;
   const { busy, onRetryLibraryLoad, importActive, readerTabs: tabs } = shelf;
-  const { levelKey } = grouping;
+  const activeCustomShelfId = data.activeShelfId ?? saved?.id ?? "";
+  const activeGroupKey = grouping.active ? `${grouping.active.groupBy}:${grouping.active.key}` : "";
+  const effectiveLevelKey = grouping.levelKey;
+  const folderPathIds = useMemo(
+    () => data.currentFolderPath.map(node => node.id),
+    [data.currentFolderPath],
+  );
+  const levelDescriptor = useMemo<ShelfLevelDescriptor>(() => ({
+    levelKey: effectiveLevelKey,
+    spaceKey,
+    customShelfId: activeCustomShelfId,
+    scopeType: scope.type,
+    folderPathIds,
+    groupBy: grouping.groupBy,
+    activeGroupKey,
+  }), [effectiveLevelKey, spaceKey, activeCustomShelfId, scope.type, folderPathIds, grouping.groupBy, activeGroupKey]);
   const list = viewMode === "list";
   // Grid folders share rows with books. In list mode they precede the virtualized rows.
   const { isVirtual, startIndex, endIndex, topPadding, bottomPadding } = virtualizer;
   const renderedFolders = !gridFolderCount ? EMPTY_FOLDERS : isVirtual ? visibleFolders.slice(startIndex, endIndex) : visibleFolders;
   const renderedItems = isVirtual ? items.slice(Math.max(0, startIndex - gridFolderCount), Math.max(0, endIndex - gridFolderCount)) : items;
-  const levelPageRef = useLevelScroll(shelfViewRef, levelKey, data.currentFolderPath.length + Number(!!grouping.active), virtualizer.remeasure);
+  const levelPageRef = useLevelScroll(shelfViewRef, levelDescriptor, navIntentRef, virtualizer.remeasure);
   const gridRef = useRef<HTMLDivElement>(null);
   const [ledgeMetrics, setLedgeMetrics] = useState<{ rowStep: number; baseline: number } | null>(null);
   const geomRowStep = virtualizer.gridGeometry?.rowStep ?? 0;
@@ -215,15 +259,22 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
     for (let i = 0; i < visibleFolders.length; i++) feed(visibleFolders[i].id);
     feed("|");
     for (let i = 0; i < visible.length; i++) feed(visible[i].id);
-    return `${levelKey}|${sort}|${visibleFolders.length}:${visible.length}|${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
-  }, [flipEnabled, levelKey, sort, visibleFolders, visible]);
+    return `${effectiveLevelKey}|${sort}|${visibleFolders.length}:${visible.length}|${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+  }, [flipEnabled, effectiveLevelKey, sort, visibleFolders, visible]);
   useShelfCardFlip(levelPageRef, orderKey, flipEnabled,
-    { levelKey, onSettled: virtualizer.remeasure });
+    { levelKey: effectiveLevelKey, onSettled: virtualizer.remeasure });
 
   function renderGroup(group: ShelfVirtualGroup) {
     return <ShelfVirtualGroupCard key={`group:${group.groupBy}:${group.key}`} group={group} list={list} provider={provider}
       selected={selectionMode ? selectedIds : undefined}
-      onActivate={() => selectionMode ? setSelectedIds(ids => toggleFolderSelection(group.books, ids)) : grouping.open(group)} />;
+      onActivate={() => {
+        if (selectionMode) {
+          setSelectedIds(ids => toggleFolderSelection(group.books, ids));
+          return;
+        }
+        if (navIntentRef) navIntentRef.current = "drill";
+        grouping.open(group);
+      }} />;
   }
   function renderFolder({ id, name }: ShelfFolderNode) {
     const books = folderSubtreeBooksMap.get(id) ?? EMPTY_BOOKS;
@@ -262,7 +313,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
       setLoadingCloud(false);
     }
   }
-  const importDisabled = busy || importActive || cloudTransferRunning;
+  const importDisabled = Boolean(importActive || cloudTransferRunning);
   const emptyLibrary = !shelf.entries.length && (!data.activeFolders.length || scope.type === "all");
   return <>
     {library.kind === "ready" && library.refreshError && <div className="shelf-library-banner" role="alert">
@@ -274,7 +325,7 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
         <span className="shelf-cloud-download-banner-text"><CloudDownloadIcon />
           <span>{t("cloudSync.download.bannerText", { count: cloudOnlyCount })}</span>
         </span>
-        <button type="button" className="ui-btn is-primary" disabled={importDisabled || loadingCloud} onClick={download}>
+        <button type="button" className="ui-btn is-primary" disabled={importDisabled || loadingCloud} onClick={() => { if (!busy) void download(); }}>
           {t("cloudSync.download.bannerAction")}
         </button>
       </div>
@@ -291,48 +342,64 @@ export function ShelfContentStage({ shelf, data, custom, selection, provider, sh
       <ShelfEmptyState icon={<BookLogoIcon />} title={t("shelfMain.empty.title")}
         hint={getRuntimeCapabilities().platform === "android" ? t("shelfMain.empty.hint.android") : t("shelfMain.empty.hint.desktop")}>
         <div className="shelf-empty-actions">
-          {cloudOnlyCount > 0 && <button className="shelf-empty-btn" type="button" onClick={download} disabled={importDisabled || loadingCloud}>
+          {cloudOnlyCount > 0 && <button className="shelf-empty-btn" type="button" onClick={() => { if (!busy) void download(); }} disabled={importDisabled || loadingCloud}>
             <CloudDownloadIcon /><span>{t("cloudSync.download.emptyShelfAction", { count: cloudOnlyCount })}</span>
           </button>}
-          <button className="shelf-empty-btn" onClick={shelf.onImport} disabled={importDisabled}><PlusIcon /><span>{t("shelfMain.empty.import")}</span></button>
+          <button className="shelf-empty-btn" onClick={() => { if (!busy) shelf.onImport(); }} disabled={importDisabled}><PlusIcon /><span>{t("shelfMain.empty.import")}</span></button>
         </div>
       </ShelfEmptyState>
     ) : saved && scope.type !== "folder" && !data.source.length && (spatial || !visibleFolders.length) ? (
       <ShelfEmptyState icon={<ShelfIcon />} title={t(saved.kind === "smart" ? "shelfMain.customShelf.emptySmart" : "shelfMain.customShelf.empty")}
         hint={t(saved.kind === "smart" ? "shelfMain.customShelf.rule.empty" : "shelfMain.customShelf.add.hint")}>
         <div className="shelf-empty-actions">
-          <button className="shelf-empty-btn" type="button" disabled={busy} onClick={() => setCustomShelfDialog({ mode: "edit", shelfId: saved.id })}>
+          <button className="shelf-empty-btn" type="button" onClick={() => { if (!busy) setCustomShelfDialog({ mode: "edit", shelfId: saved.id }); }}>
             <EditIcon /><span>{t("shelfMain.customShelf.editAction")}</span>
           </button>
-          <button className="shelf-empty-btn" type="button" disabled={busy} onClick={leaveCustomShelf}>
+          <button className="shelf-empty-btn" type="button" onClick={() => {
+            if (busy) return;
+            if (navIntentRef) navIntentRef.current = "lateral";
+            leaveCustomShelf();
+          }}>
             <BookLogoIcon /><span>{t("shelfMain.customShelf.backToAll")}</span>
           </button>
         </div>
       </ShelfEmptyState>
     ) : scope.type === "favorites" && !data.favoriteBooks.length ? (
       <ShelfEmptyState icon={<StarIcon />} title={t("shelfMain.favorites.empty")} hint={t("shelfMain.favorites.hint")}>
-        <button className="shelf-empty-btn" onClick={() => setScope({ type: "all" })} disabled={busy}>
+        <button className="shelf-empty-btn" onClick={() => {
+          if (busy) return;
+          if (navIntentRef) navIntentRef.current = "lateral";
+          setScope({ type: "all" });
+        }}>
           <BookLogoIcon /><span>{t("shelfMain.favorites.viewAll")}</span>
         </button>
       </ShelfEmptyState>
     ) : scope.type === "folder" && !grouping.books.length && !visibleFolders.length ? (
       <ShelfEmptyState icon={<FolderIcon />} title={t("shelfMain.folder.empty")} hint={t("shelfMain.folder.emptyHint")}>
         <div className="shelf-empty-actions">
-          {!saved && currentFolder && shelf.onImportIntoFolder && <button className="shelf-empty-btn" type="button" onClick={importHere} disabled={importDisabled}>
+          {!saved && currentFolder && shelf.onImportIntoFolder && <button className="shelf-empty-btn" type="button" onClick={() => { if (!busy) importHere(); }} disabled={importDisabled}>
             <PlusIcon /><span>{t("shelfFolder.importHere")}</span>
           </button>}
-          {currentFolder && canOrganize && <button className="shelf-empty-btn" type="button" disabled={busy}
-            onClick={() => showDialog({ kind: "addBooks", folderId: currentFolder.id })}>
+          {currentFolder && canOrganize && <button className="shelf-empty-btn" type="button"
+            onClick={() => { if (!busy) showDialog({ kind: "addBooks", folderId: currentFolder.id }); }}>
             <CheckListIcon /><span>{t("shelfFolder.addBooks.open")}</span>
           </button>}
-          <button className="shelf-empty-btn" onClick={() => setScope({ type: "root" })} disabled={busy}>
+          <button className="shelf-empty-btn" onClick={() => {
+            if (busy) return;
+            if (navIntentRef) navIntentRef.current = "drill";
+            setScope({ type: "root" });
+          }}>
             <BookLogoIcon /><span>{t("shelfMain.folder.back")}</span>
           </button>
         </div>
       </ShelfEmptyState>
     ) : grouping.mode === "tag" && !items.length && data.filteredEntries.length > 0 ? (
       <ShelfEmptyState icon={<TagIcon />} title={t("shelf.tags.empty")} hint={t("shelf.tags.hint")}>
-        <button className="shelf-empty-btn" type="button" onClick={() => grouping.change("folder")}>{t("shelfMain.folder.back")}</button>
+        <button className="shelf-empty-btn" type="button" onClick={() => {
+          if (busy) return;
+          if (navIntentRef) navIntentRef.current = "lateral";
+          grouping.change("folder");
+        }}>{t("shelfMain.folder.back")}</button>
       </ShelfEmptyState>
     ) : spatial ? (
       <Suspense fallback={<div className="shelf-empty" role="status">{t("shelfMain.library.loading")}</div>}>

@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useDismissLayer } from "./useDismissLayer";
 import type { ShelfViewMode } from "./ShelfView";
 import { Segmented as SegmentedControl } from "./controls/Segmented";
@@ -150,14 +150,41 @@ function ValueRow(props: { option: ShelfFacetValue; checked: boolean; onToggle()
 }
 
 function FacetValues(props: {
+  open: boolean;
+  spaceKey?: string;
   dimension: (typeof DIMENSIONS)[number];
   facets: ShelfFilterFacets;
   filters: ShelfFilters;
+  sheet: boolean;
+  scrollContainerRef: RefObject<HTMLDivElement>;
   onFiltersChange(filters: ShelfFilters): void;
 }) {
   const { t } = useUiText();
-  const [query, setQuery] = useState("");
-  const [pickedOpen, setPickedOpen] = useState(false);
+  const dimensionKey = props.dimension.key;
+  const facetScopeKey = `${props.spaceKey ?? ""}|${dimensionKey}`;
+  const valuesRef = useRef<HTMLDivElement>(null);
+  const prevResetRef = useRef({ scope: facetScopeKey, open: props.open });
+  const [queryState, setQueryState] = useState<{ scope: string; value: string }>({
+    scope: facetScopeKey,
+    value: "",
+  });
+  const [pickedOpenState, setPickedOpenState] = useState<{ scope: string; open: boolean }>({
+    scope: facetScopeKey,
+    open: false,
+  });
+  const query = props.open && queryState.scope === facetScopeKey ? queryState.value : "";
+  const pickedOpen = props.open && pickedOpenState.scope === facetScopeKey ? pickedOpenState.open : false;
+  useLayoutEffect(() => {
+    const prev = prevResetRef.current;
+    if (prev.scope === facetScopeKey && prev.open === props.open) return;
+    prevResetRef.current = { scope: facetScopeKey, open: props.open };
+    if (prev.scope !== facetScopeKey || !props.open) {
+      setQueryState({ scope: facetScopeKey, value: "" });
+      setPickedOpenState({ scope: facetScopeKey, open: false });
+      if (valuesRef.current) valuesRef.current.scrollTop = 0;
+      if (!props.sheet && props.scrollContainerRef.current) props.scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [facetScopeKey, props.open, props.sheet, props.scrollContainerRef]);
   const name = t(props.dimension.label);
   const options = useMemo(() => localizeFacetOptions(props.dimension.facet, props.facets[props.dimension.facet].options, t),
     [props.dimension.facet, props.facets, t]);
@@ -174,10 +201,10 @@ function FacetValues(props: {
   };
   const shownPicked = pickedOpen || query ? picked : picked.slice(0, PICKED_PREVIEW);
   const shownOthers = others.slice(0, LIST_LIMIT);
-  return <div className="shelf-filter-values">
+  return <div ref={valuesRef} className="shelf-filter-values">
     {options.length > 8 && <label className="shelf-filter-search">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m16.5 16.5 4 4" /></svg>
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+      <input type="search" value={query} onChange={(event) => setQueryState({ scope: facetScopeKey, value: event.target.value })}
         placeholder={t("shelfSettings.filter.search", { count: options.length })}
         aria-label={t("shelfSettings.filter.search", { count: options.length })} />
     </label>}
@@ -191,7 +218,10 @@ function FacetValues(props: {
       <div className="shelf-filter-value-list is-picked">
         {shownPicked.map((option) => <ValueRow key={option.value} option={option} checked onToggle={() => toggle(option.value)} />)}
         {!query && picked.length > PICKED_PREVIEW && <button type="button" className="shelf-filter-more"
-          aria-expanded={pickedOpen} onClick={() => setPickedOpen((open) => !open)}>
+          aria-expanded={pickedOpen} onClick={() => setPickedOpenState((prev) => ({
+            scope: facetScopeKey,
+            open: prev.scope === facetScopeKey ? !prev.open : true,
+          }))}>
           {pickedOpen ? t("shelfSettings.filter.collapsePicked") : t("shelfSettings.filter.morePicked", { count: picked.length - PICKED_PREVIEW })}
         </button>}
       </div>
@@ -234,6 +264,8 @@ export interface ShelfFilterPanelProps {
   warm?: boolean;
   /** Retain the real first-level filter DOM warm & inert while closed for zero-hitch first open. */
   prepared?: boolean;
+  /** Active shelf space key so prepared-hidden facet DOM & search drafts scrub immediately on space switch. */
+  spaceKey?: string;
 }
 
 function areShelfFilterPanelPropsEqual(
@@ -244,7 +276,8 @@ function areShelfFilterPanelPropsEqual(
   return (
     prev.prepared === next.prepared &&
     prev.presentation === next.presentation &&
-    prev.warm === next.warm
+    prev.warm === next.warm &&
+    prev.spaceKey === next.spaceKey
   );
 }
 
@@ -279,8 +312,15 @@ export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilte
   const preparedHidden = !present && retainPrepared;
   const available = DIMENSIONS.filter((dimension) => props.facets[dimension.facet].options.length > 0);
   const [active, setActive] = useState<ShelfFilterDimension>("authors");
+  const prevSpaceKeyRef = useRef(props.spaceKey);
+  useLayoutEffect(() => {
+    if (prevSpaceKeyRef.current === props.spaceKey) return;
+    prevSpaceKeyRef.current = props.spaceKey;
+    setActive("authors");
+  }, [props.spaceKey]);
   const current = available.find((dimension) => dimension.key === active) ?? available[0];
   const [position, setPosition] = useState<CSSProperties>({});
+  const bodyRef = useRef<HTMLDivElement>(null);
   const count = shelfFilterCount(props.filters);
   const sheet = props.presentation === "sheet";
 
@@ -288,7 +328,13 @@ export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilte
     if (!props.open || sheet || !props.anchor) return;
     const place = () => {
       const rect = props.anchor!.getBoundingClientRect();
-      setPosition({ top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) });
+      const top = Math.max(8, Math.min(rect.bottom + 8, Math.max(8, window.innerHeight - 232)));
+      const availableHeight = Math.max(220, Math.floor(window.innerHeight - top - 12));
+      setPosition({
+        top,
+        right: Math.max(8, window.innerWidth - rect.right),
+        "--filter-available-h": `${availableHeight}px`,
+      } as CSSProperties);
     };
     place();
     window.addEventListener("resize", place);
@@ -326,7 +372,7 @@ export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilte
     {...(preparedHidden ? { inert: "" } : {})}
   >
     <div className="shelf-filter-backdrop" aria-hidden="true" onClick={preparedHidden ? undefined : props.onClose} />
-    <ShelfFilterSection sheet={sheet} closing={closing} preparedHidden={preparedHidden} style={sheet ? undefined : position} onClose={props.onClose}
+    <ShelfFilterSection sheet={sheet} closing={closing} preparedHidden={preparedHidden} bodyRef={bodyRef} style={sheet ? undefined : position} onClose={props.onClose}
       label={sheet ? t("shelfSettings.filter.title.sheet") : t("shelfSettings.filter.title")}
       head={<>
         <span className="shelf-filter-title">{sheet ? t("shelfSettings.filter.title.sheet") : t("shelfSettings.filter.title")}</span>
@@ -353,7 +399,7 @@ export const ShelfFilterPanel = memo(function ShelfFilterPanel(props: ShelfFilte
             </button>;
           })}
         </div>
-        <FacetValues key={current.key} dimension={current} facets={props.facets} filters={props.filters} onFiltersChange={props.onFiltersChange} />
+        <FacetValues open={props.open} spaceKey={props.spaceKey} dimension={current} facets={props.facets} filters={props.filters} sheet={sheet} scrollContainerRef={bodyRef} onFiltersChange={props.onFiltersChange} />
       </div>}
     </ShelfFilterSection>
   </div>;
@@ -363,6 +409,7 @@ interface ShelfFilterSectionProps {
   sheet: boolean;
   closing: boolean;
   preparedHidden?: boolean;
+  bodyRef: RefObject<HTMLDivElement>;
   style?: CSSProperties;
   label: string;
   onClose(): void;
@@ -377,10 +424,9 @@ interface ShelfFilterSectionProps {
  */
 function ShelfFilterSection(props: ShelfFilterSectionProps) {
   const panelRef = useRef<HTMLElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
   const { dragging, grip } = useSheetDrag({
     sheetRef: panelRef,
-    contentRef: bodyRef,
+    contentRef: props.bodyRef,
     disabled: !props.sheet || props.closing || Boolean(props.preparedHidden),
     onDismiss: props.onClose,
   });
@@ -391,7 +437,7 @@ function ShelfFilterSection(props: ShelfFilterSectionProps) {
     aria-label={props.label}>
     {props.sheet && <div className="shelf-filter-grip" aria-hidden="true" {...grip}><span className="shelf-filter-grip-handle" /></div>}
     <header className="shelf-filter-head" {...(props.sheet ? grip : {})}>{props.head}</header>
-    <div ref={bodyRef} className="shelf-filter-body">{props.children}</div>
+    <div ref={props.bodyRef} className="shelf-filter-body">{props.children}</div>
     {props.foot}
   </section>;
 }

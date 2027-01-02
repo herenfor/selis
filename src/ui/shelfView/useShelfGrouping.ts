@@ -17,7 +17,29 @@ export function shelfGroupOptions(t: Translate) {
   return MODES.map(value => ({ value, label: t(`shelfMenu.group.${value}`) }));
 }
 
-export function useShelfGrouping(scope: ShelfScope, source: ShelfEntry[], spatial: boolean) {
+export interface ShelfLevelContext {
+  readonly customShelfId?: string | null;
+  readonly spaceKey?: string | null;
+}
+
+export function buildShelfLevelKey(
+  scopeKey: string,
+  groupBy: ShelfGroupBy,
+  activeGroupKey: string,
+  context?: ShelfLevelContext,
+): string {
+  const customShelfId = context?.customShelfId ?? "";
+  const spaceKey = context?.spaceKey ?? "";
+  if (!customShelfId && !spaceKey) return `${scopeKey}|${groupBy}|${activeGroupKey}`;
+  return `${spaceKey}|${customShelfId}|${scopeKey}|${groupBy}|${activeGroupKey}`;
+}
+
+export function useShelfGrouping(
+  scope: ShelfScope,
+  source: ShelfEntry[],
+  spatial: boolean,
+  context?: ShelfLevelContext,
+) {
   const [groupBy, setGroupBy] = useState<ShelfGroupBy>(() => {
     const stored = safeLocalStorage.getItem(GROUP_KEY);
     return MODES.find(mode => mode === stored) ?? "folder";
@@ -53,7 +75,7 @@ export function useShelfGrouping(scope: ShelfScope, source: ShelfEntry[], spatia
   useEffect(() => { if (!books.length) setActive(null); }, [books.length]);
   const aggregate = groupBy === "folder" && scope.type === "folder" && folderSeries;
   const mode = spatial || active ? "folder" : aggregate ? "series" : groupBy;
-  const levelKey = `${scopeKey}|${groupBy}|${active?.key ?? ""}`;
+  const levelKey = buildShelfLevelKey(scopeKey, groupBy, active?.key ?? "", context);
   return { groupBy, change, folderSeries, toggleFolderSeries, active, open, back: () => setActive(null),
     books, mode, levelKey, seriesSort, setSeriesSort };
 }

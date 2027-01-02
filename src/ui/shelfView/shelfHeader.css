@@ -102,7 +102,20 @@
   background: color-mix(in srgb, var(--bg) 90%, transparent);
 }
 
-/* 顶部操作条（常规与批选共用基础排布与轻入场动效） */
+/* 瞬态 busy 仅通过 pointer-events: none + 逻辑门禁阻断重入，绝不在第 0 帧压暗整窗引发灰暗闪烁。 */
+.shelf-view.busy {
+  opacity: 1;
+  pointer-events: none;
+}
+
+.shelf-shell.is-busy > .shelf-sidebar,
+.shelf-shell.is-busy > .shelf-main-column > .shelf-head-zen,
+.shelf-titlebar-integrated.is-busy,
+.shelf-floating-batch-dock.is-busy {
+  pointer-events: none;
+}
+
+/* 顶部操作条（常规与批选原地切换，禁用整条 opacity: 0 下坠重播） */
 .shelf-normal-bar,
 .shelf-selection-bar {
   display: flex;
@@ -112,29 +125,14 @@
   width: 100%;
   min-width: 0;
   flex-wrap: wrap;
-  animation: shelf-bar-enter var(--motion-fast, 140ms) var(--ease-emphasized) forwards;
 }
 
-@keyframes shelf-bar-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-:root[data-motion="reduced"] :is(.shelf-normal-bar, .shelf-selection-bar) {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .shelf-normal-bar,
-  .shelf-selection-bar {
-    animation: none;
-  }
+.shelf-normal-bar[hidden],
+.shelf-normal-bar-mobile[hidden],
+.shelf-titlebar-left[hidden],
+.shelf-titlebar-brand-switcher[hidden],
+.shelf-normal-bar-mobile.is-search-active > .shelf-brand-zone-zen {
+  display: none;
 }
 
 .shelf-normal-bar-zen {
@@ -1517,13 +1515,14 @@
   top: calc(100% + 6px);
 }
 
-/* PC 融合标题栏批量选择态：等高 28px 无框哑光按钮 + 弹性拖拽区 */
+/* PC 融合标题栏批量选择态：等高 28px 无框哑光按钮 + 弹性拖拽区，右侧与常驻左侧品牌并排占位 */
 .shelf-titlebar-selection-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
+  flex: 1 1 auto;
+  width: auto;
   height: 100%;
   min-width: 0;
   flex-wrap: nowrap;
@@ -1572,4 +1571,35 @@
   flex: 1 1 auto;
   height: 100%;
   min-width: 24px;
+}
+
+/* 桌面筛选浮层：切换维度 Tab 保持面板与列表区高度恒定，按锚点可用视口高度夹紧，避免矮窗裁切底栏或空书架撑出空白框。 */
+.shelf-filter-layer.is-popover .shelf-filter-panel {
+  max-height: min(620px, var(--filter-available-h, calc(100vh - 96px)));
+}
+
+.shelf-filter-layer.is-popover .shelf-filter-panel:has(.shelf-filter-facets) {
+  height: min(480px, var(--filter-available-h, calc(100vh - 120px)));
+}
+
+.shelf-filter-layer.is-popover .shelf-filter-body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.shelf-filter-layer.is-popover .shelf-filter-facets {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.shelf-filter-layer.is-popover .shelf-filter-tabs {
+  flex: 0 0 auto;
+}
+
+.shelf-filter-layer.is-popover .shelf-filter-values {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  animation: none;
 }

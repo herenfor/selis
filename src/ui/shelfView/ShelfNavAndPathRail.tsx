@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ShelfGroupPath } from "../../features/shelf/ShelfVirtualGroupCard";
 import type { ShelfDropTarget } from "../../features/shelf/shelfDragController";
+import type { ShelfLevelNavigationIntent } from "../../features/shelf/shelfFlipController";
 import { createStatusIndicatorController } from "../../features/shelf/statusIndicatorMotion";
 import { DropdownBackdrop, useDropdownMorph, useDropdownPresence } from "../controls/dropdownMotion";
 import type { ShelfScope } from "../libraryOrganization";
@@ -77,6 +78,7 @@ interface RailProps {
   density: ShelfDensity;
   setDensity(next: ShelfDensity): void;
   setScope(scope: ShelfScope): void;
+  onNavIntent?(intent: ShelfLevelNavigationIntent): void;
   menu: RailMenu;
   setMenu(menu: RailMenu): void;
   showDialog: ShowDialog;
@@ -92,7 +94,7 @@ interface RailProps {
 }
 
 export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, importActive, viewMode, onViewModeChange,
-  density, setDensity, setScope, menu, setMenu, showDialog, importHere, exportFolder, bookExportDisabled, dragging,
+  density, setDensity, setScope, onNavIntent, menu, setMenu, showDialog, importHere, exportFolder, bookExportDisabled, dragging,
   dropTarget, filterButtonRef, filterOpen, toggleFilter, setSpatialToolsHost }: RailProps) {
   const { t, tn } = useUiText();
   const { scope, grouping, spatial, categoryCounts, categoryLabels, statusTab, setStatusTab, sort, setSort, filterCount,
@@ -220,7 +222,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         data-status-tab={tab}
         className={`shelf-capsule-tab shelf-status-tab${selected ? " active" : ""}`}
         title={t("shelfMain.category.withCount", { label: categoryLabels[tab], count: categoryCounts[tab] })}
-        onClick={() => { setStatusTab(tab); dismiss(); }}
+        onClick={() => { if (busy) return; setStatusTab(tab); dismiss(); }}
       >
         <span>{categoryLabels[tab]}</span>
         <span className="shelf-capsule-count">{categoryCounts[tab]}</span>
@@ -239,7 +241,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
           role="menuitemradio"
           aria-checked={selected}
           className={`shelf-category-menu-item${selected ? " selected" : ""}${isFavorites ? " is-favorites" : ""}`}
-          onClick={() => { setStatusTab(tab); dismiss(); }}
+          onClick={() => { if (busy) return; setStatusTab(tab); dismiss(); }}
         >
           <span className="shelf-category-menu-lead">
             {isFavorites ? (
@@ -270,8 +272,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
       aria-expanded={filterOpen}
       aria-label={filterCount > 0 ? t("shelfSettings.filter.button.count", { count: filterCount }) : t("shelfSettings.filter.button")}
       title={t("shelfSettings.filter.button")}
-      disabled={busy}
-      onClick={toggleFilter}
+      onClick={() => { if (!busy) toggleFilter(); }}
     >
       <FilterLinesIcon />
       {!compact && <span>{t("shelfSettings.filter.button")}</span>}
@@ -285,7 +286,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
         ref={folderButton}
         className={`shelf-folder-dropdown-btn${scope.type === "folder" || (!spatial && groupBy !== "folder") ? " active" : ""}`}
         type="button"
-        onClick={() => setMenu(menu === "folder" ? null : "folder")}
+        onClick={() => { if (!busy) setMenu(menu === "folder" ? null : "folder"); }}
         aria-expanded={menu === "folder"}
         title={t("shelfMain.folders.choose")}
       >
@@ -305,6 +306,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                 type="button"
                 className={`shelf-folder-menu-item shelf-folder-menu-mode${scope.type !== "folder" ? " selected" : ""}`}
                 onClick={() => {
+                  if (busy) return;
+                  onNavIntent?.("lateral");
                   setScope({ type: "root" });
                   grouping.change("folder");
                   dismiss();
@@ -327,6 +330,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                   data-group-mode={mode === "flat" ? undefined : mode}
                   className={`shelf-folder-menu-item shelf-folder-menu-mode${selected ? " selected" : ""}`}
                   onClick={() => {
+                    if (busy) return;
+                    onNavIntent?.("lateral");
                     if (byFolder || scope.type !== "root") setScope({ type: target });
                     grouping.change(mode === "flat" ? "folder" : mode);
                     dismiss();
@@ -354,7 +359,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                     type="button"
                     aria-label={t(expanded ? "shelfMain.folders.collapse.one" : "shelfMain.folders.expand.one", { name: node.name })}
                     aria-expanded={expanded}
-                    onClick={() => setFolderTreeOpen(node.id, !expanded)}
+                    onClick={() => { if (!busy) setFolderTreeOpen(node.id, !expanded); }}
                   >
                     <ChevronDownIcon />
                   </button>
@@ -365,6 +370,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                   className="shelf-folder-menu-item"
                   type="button"
                   onClick={() => {
+                    if (busy) return;
+                    onNavIntent?.("lateral");
                     grouping.change("folder");
                     setScope({ type: "folder", folderId: node.id });
                     dismiss();
@@ -381,6 +388,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
               type="button"
               disabled={atLimit}
               onClick={() => {
+                if (busy) return;
                 folderButton.current?.focus({ preventScroll: true });
                 dismiss();
                 showDialog({ kind: "create", parentId: folder?.id ?? null });
@@ -409,7 +417,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
               <button
                 className="shelf-category-dropdown-btn"
                 type="button"
-                onClick={() => setMenu(menu === "category" ? null : "category")}
+                onClick={() => { if (!busy) setMenu(menu === "category" ? null : "category"); }}
                 aria-expanded={menu === "category"}
                 aria-haspopup="menu"
                 title={t("shelfMain.category.choose")}
@@ -437,10 +445,9 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
               <button
                 type="button"
                 className="shelf-spatial-exit-btn"
-                onClick={() => onViewModeChange("grid")}
+                onClick={() => { if (!busy) onViewModeChange("grid"); }}
                 aria-label={t("shelfMain.view.grid")}
                 title={t("shelfMain.view.grid")}
-                disabled={busy}
               >
                 <GridIcon />
               </button>
@@ -456,9 +463,8 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                   className="shelf-mobile-sort-btn"
                   aria-expanded={menu === "sort"}
                   aria-haspopup="menu"
-                  disabled={busy}
                   title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
-                  onClick={() => setMenu(menu === "sort" ? null : "sort")}
+                  onClick={() => { if (!busy) setMenu(menu === "sort" ? null : "sort"); }}
                 >
                   <span className="shelf-mobile-sort-label">{shortSortLabel(sort)}</span>
                   <ChevronDownIcon />
@@ -481,6 +487,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                             aria-checked={selected}
                             className={`shelf-category-menu-item${selected ? " selected" : ""}`}
                             onClick={() => {
+                              if (busy) return;
                               setSort(value);
                               dismiss();
                             }}
@@ -524,14 +531,13 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
             <div className="shelf-sort-select-container">
               <ShelfSelect
                 value={sort}
-                busy={busy}
                 align="right"
                 title={scope.type === "folder" ? t("shelfFolder.modal.sort") : t("shelfMain.sort")}
                 options={SORT_VALUES.map(value => ({
                   value,
                   label: value === "rating" ? t("bookReview.sort.myRating") : t(`shelfMain.sort.${value}`),
                 }))}
-                onChange={val => setSort(val as ShelfSort)}
+                onChange={val => { if (!busy) setSort(val as ShelfSort); }}
               />
             </div>
             {filterButton}
@@ -543,7 +549,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
                   key={value}
                   type="button"
                   className={`shelf-view-toggle-btn${effectiveMode === value ? " active" : ""}`}
-                  onClick={() => onViewModeChange(value)}
+                  onClick={() => { if (!busy) onViewModeChange(value); }}
                   title={t(`shelfMain.view.${value}`)}
                   aria-label={t(`shelfMain.view.${value}`)}
                   aria-pressed={effectiveMode === value}
@@ -557,7 +563,7 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
               <button
                 className="shelf-icon-btn-zen shelf-density-btn"
                 type="button"
-                onClick={() => setDensity(next)}
+                onClick={() => { if (!busy) setDensity(next); }}
                 title={t("shelfMain.density.tip", { current: t(`shelfMain.density.${density}`), next: t(`shelfMain.density.${next}`) })}
               >
                 {t(`shelfMain.density.${density}`)}
@@ -573,70 +579,90 @@ export function ShelfNavAndPathRail({ data, custom, busy, compact, entryCount, i
       </nav>
       {!compact && <span className="shelf-folder-path-count">{tn("shelfMain.customShelf.match", data.source.length, { count: data.source.length })}</span>}
       <span className="shelf-folder-path-spacer" />
-      {canOrganize && <button className="shelf-folder-path-action" type="button" disabled={busy} onClick={() => showDialog({ kind: "create", parentId: null, shelfId: saved.id })}>
+      {canOrganize && <button className="shelf-folder-path-action" type="button" onClick={() => { if (!busy) showDialog({ kind: "create", parentId: null, shelfId: saved.id }); }}>
         <PlusIcon /><span>{t("shelfMain.sidebar.newFolder")}</span>
       </button>}
-      <button className="shelf-folder-path-action" type="button" disabled={busy} onClick={() => setCustomShelfDialog({ mode: "edit", shelfId: saved.id })}>
+      <button className="shelf-folder-path-action" type="button" onClick={() => { if (!busy) setCustomShelfDialog({ mode: "edit", shelfId: saved.id }); }}>
         <EditIcon /><span>{t("shelfMain.customShelf.editAction")}</span>
       </button>
-      <button className="shelf-folder-path-action" type="button" disabled={busy} onClick={leaveCustomShelf}>
+      <button className="shelf-folder-path-action" type="button" onClick={() => {
+        if (busy) return;
+        onNavIntent?.("lateral");
+        leaveCustomShelf();
+      }}>
         <BookLogoIcon /><span>{t("shelfMain.customShelf.backToAll")}</span>
       </button>
     </div>}
-    {active ? <ShelfGroupPath group={active} onBack={grouping.back} /> : folder && <>
+    {active ? <ShelfGroupPath group={active} onBack={() => {
+      if (busy) return;
+      onNavIntent?.("drill");
+      grouping.back();
+    }} /> : folder && <>
       <div className={barClass}>
         <button {...pathDropProps("shelf-folder-path-back", parentId)} type="button"
-          onClick={() => setScope(parentId === null ? { type: "root" } : { type: "folder", folderId: parentId })}
+          onClick={() => {
+            if (busy) return;
+            onNavIntent?.("drill");
+            setScope(parentId === null ? { type: "root" } : { type: "folder", folderId: parentId });
+          }}
           title={t("shelfMain.folder.up")} aria-label={t("shelfMain.folder.up")}><ArrowLeftIcon /></button>
         <nav ref={crumbs} className="shelf-folder-path-crumbs" aria-label={t("shelfMain.folder.path")}>
-          <button {...pathDropProps("shelf-folder-path-crumb", null)} type="button" onClick={() => setScope({ type: "root" })}>
+          <button {...pathDropProps("shelf-folder-path-crumb", null)} type="button" onClick={() => {
+            if (busy) return;
+            onNavIntent?.("drill");
+            setScope({ type: "root" });
+          }}>
             {saved ? saved.name : t("shelfMain.folder.root")}
           </button>
           {currentFolderPath.map(node => <span key={node.id} className="shelf-folder-path-segment">
             <span className="shelf-folder-path-sep" aria-hidden="true">›</span>
             {node.id === folder.id ? <span className="shelf-folder-path-here" aria-current="page" title={node.name}>{node.name}</span>
               : <button {...pathDropProps("shelf-folder-path-crumb", node.id)} type="button"
-                onClick={() => setScope({ type: "folder", folderId: node.id })}>{node.name}</button>}
+                onClick={() => {
+                  if (busy) return;
+                  onNavIntent?.("drill");
+                  setScope({ type: "folder", folderId: node.id });
+                }}>{node.name}</button>}
           </span>)}
         </nav>
         {!compact && <span className="shelf-folder-path-count">{folderCount}</span>}
         <span className="shelf-folder-path-spacer" />
         {groupBy === "folder" && !spatial && <button className="shelf-folder-series-toggle" type="button"
-          aria-pressed={grouping.folderSeries} onClick={grouping.toggleFolderSeries}>{t("shelfMenu.group.folderSeries")}</button>}
+          aria-pressed={grouping.folderSeries} onClick={() => { if (!busy) grouping.toggleFolderSeries(); }}>{t("shelfMenu.group.folderSeries")}</button>}
         {!compact && <>
-          {!saved && <button className="shelf-folder-path-action" type="button" onClick={importHere} disabled={busy || importActive}>
+          {!saved && <button className="shelf-folder-path-action" type="button" onClick={() => { if (!busy) importHere(); }} disabled={Boolean(importActive)}>
             <PlusIcon /><span>{t("shelfFolder.importHere")}</span>
           </button>}
-          <button className="shelf-folder-path-action" type="button" disabled={busy || atLimit} title={newChild} onClick={create}>
+          <button className="shelf-folder-path-action" type="button" disabled={atLimit} title={newChild} onClick={() => { if (!busy) create(); }}>
             <PlusIcon /><span>{t("shelfMain.folder.newChild")}</span>
           </button>
         </>}
         <div className="shelf-folder-active-more-wrap" ref={more.wrap}>
-          <button ref={moreButton} className="shelf-folder-path-more" type="button" onClick={() => setMenu(menu === "more" ? null : "more")}
+          <button ref={moreButton} className="shelf-folder-path-more" type="button" onClick={() => { if (!busy) setMenu(menu === "more" ? null : "more"); }}
             aria-expanded={menu === "more"} aria-haspopup="menu" title={t("shelfMain.folder.actions")} aria-label={t("shelfMain.folder.actions")}>
             <DotsVerticalIcon />
           </button>
           {more.present && <div ref={more.popover} className={`shelf-folder-active-menu ui-dropdown-surface${more.closing ? " is-closing" : ""}`} role="menu">
             <DropdownBackdrop />
             <div className="ui-dropdown-content">
-              {!saved && <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={busy || importActive}
-                onClick={() => { closeMore(); importHere(); }}><PlusIcon /><span>{t("shelfFolder.importHere")}</span></button>}
-              <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={busy || atLimit}
-                onClick={() => { closeMore(); create(); }}><PlusIcon /><span>{newChild}</span></button>
-              {canOrganize && <button className="shelf-folder-menu-item" type="button" disabled={busy}
-                onClick={() => { closeMore(); showDialog({ kind: "addBooks", folderId: folder.id }); }}>
+              {!saved && <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={Boolean(importActive)}
+                onClick={() => { if (busy) return; closeMore(); importHere(); }}><PlusIcon /><span>{t("shelfFolder.importHere")}</span></button>}
+              <button className="shelf-folder-menu-item shelf-folder-menu-compact-only" type="button" disabled={atLimit}
+                onClick={() => { if (busy) return; closeMore(); create(); }}><PlusIcon /><span>{newChild}</span></button>
+              {canOrganize && <button className="shelf-folder-menu-item" type="button"
+                onClick={() => { if (busy) return; closeMore(); showDialog({ kind: "addBooks", folderId: folder.id }); }}>
                 <CheckListIcon /><span>{t("shelfFolder.addBooks.open")}</span>
               </button>}
               {exportFolder && <button className="shelf-folder-menu-item" type="button" disabled={bookExportDisabled || !total}
-                onClick={() => { closeMore(); exportFolder(folder.id); }}><ExportIcon /><span>{t("bookExport.action")}</span></button>}
-              <button className="shelf-folder-menu-item" type="button" onClick={() => { closeMore(); showDialog({ kind: "rename", folderId: folder.id }); }}>
+                onClick={() => { if (busy) return; closeMore(); exportFolder(folder.id); }}><ExportIcon /><span>{t("bookExport.action")}</span></button>}
+              <button className="shelf-folder-menu-item" type="button" onClick={() => { if (busy) return; closeMore(); showDialog({ kind: "rename", folderId: folder.id }); }}>
                 <EditIcon /><span>{t("shelfMain.folder.rename")}</span>
               </button>
-              {canOrganize && <button className="shelf-folder-menu-item" type="button" disabled={busy}
-                onClick={() => { closeMore(); showDialog({ kind: "moveFolder", folderId: folder.id }); }}>
+              {canOrganize && <button className="shelf-folder-menu-item" type="button"
+                onClick={() => { if (busy) return; closeMore(); showDialog({ kind: "moveFolder", folderId: folder.id }); }}>
                 <FolderIcon /><span>{t("shelfMain.folder.move")}</span>
               </button>}
-              <button className="shelf-folder-menu-item danger" type="button" onClick={() => { closeMore(); showDialog({ kind: "dissolve", folderId: folder.id }); }}>
+              <button className="shelf-folder-menu-item danger" type="button" onClick={() => { if (busy) return; closeMore(); showDialog({ kind: "dissolve", folderId: folder.id }); }}>
                 <TrashIcon /><span>{t("shelfMain.folder.dissolve")}</span>
               </button>
             </div>

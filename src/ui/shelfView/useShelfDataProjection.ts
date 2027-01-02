@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { safeLocalStorage } from "../../platform/safeLocalStorage";
 import {
   effectiveFolderId,
@@ -102,6 +102,7 @@ interface ProjectionOptions {
   activeCustomShelfId?: string | null;
   customShelfBooks: ShelfEntry[] | null;
   isPrivateSpace?: boolean;
+  spaceKey?: string;
   viewMode: ShelfViewMode;
   spatial: boolean;
   canOrganize: boolean;
@@ -114,7 +115,8 @@ interface ProjectionOptions {
 export type ShelfData = ReturnType<typeof useShelfDataProjection>;
 
 export function useShelfDataProjection({ entries, organization, scope, activeCustomShelfId = null, customShelfBooks,
-  isPrivateSpace = false, viewMode, spatial, canOrganize, filterOpen, sessionMemory, statusTab, setStatusTab }: ProjectionOptions) {
+  isPrivateSpace = false, spaceKey, viewMode, spatial, canOrganize, filterOpen, sessionMemory, statusTab, setStatusTab }: ProjectionOptions) {
+  const resolvedSpaceKey = spaceKey ?? (isPrivateSpace ? "private" : "library");
   const { t } = useUiText();
   const [query, setQuery] = useState(() => sessionMemory?.query ?? "");
   const [shelfSort, setShelfSort] = useState<ShelfSort>(() => sessionMemory?.sort ?? "recent");
@@ -160,7 +162,10 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   const scopedBooks = spatial ? folderSubtreeBooksMap : folderBooksMap;
   const source = effectiveScope.type === "folder" ? scopedBooks.get(effectiveScope.folderId) ?? EMPTY_BOOKS
     : effectiveScope.type === "favorites" ? favoriteBooks : scopedEntries;
-  const grouping = useShelfGrouping(effectiveScope, source, spatial);
+  const grouping = useShelfGrouping(effectiveScope, source, spatial, {
+    customShelfId: isPrivateSpace ? null : activeCustomShelfId,
+    spaceKey: resolvedSpaceKey,
+  });
   const { groupBy, active, books } = grouping;
   const inFolder = effectiveScope.type === "folder";
   const inSeries = active?.groupBy === "series";
@@ -210,11 +215,13 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
   }, [shelfFilterIndex, filterSelection, spatial, inFolder, effectiveScope, effectiveOrganization]);
   const eagerFacets = shelfFilterIndex.entries.length <= EAGER_FACET_BOOK_LIMIT || filterOpen || filterCount > 0;
   const [deferredFacetsState, setDeferredFacetsState] = useState<{
+    spaceKey: string;
     index: typeof shelfFilterIndex | null;
     selection: typeof filterSelection | null;
     facets: typeof EMPTY_SHELF_FACETS;
-  }>({ index: null, selection: null, facets: EMPTY_SHELF_FACETS });
+  }>({ spaceKey: resolvedSpaceKey, index: null, selection: null, facets: EMPTY_SHELF_FACETS });
   const deferredFacetsFresh =
+    deferredFacetsState.spaceKey === resolvedSpaceKey &&
     deferredFacetsState.index === shelfFilterIndex &&
     deferredFacetsState.selection === filterSelection;
   const syncFilterFacets = useMemo(
@@ -224,18 +231,35 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
     [eagerFacets, deferredFacetsFresh, shelfFilterIndex, filterSelection],
   );
   const lastFacetsRef = useRef(EMPTY_SHELF_FACETS);
+  const lastFacetsSpaceRef = useRef(resolvedSpaceKey);
+  if (lastFacetsSpaceRef.current !== resolvedSpaceKey) {
+    // 切换书架空间（尤其离开隐私空间）时立即清空跨帧缓存，杜绝隐私筛选维度滞留至空闲回调窗口。
+    lastFacetsSpaceRef.current = resolvedSpaceKey;
+    lastFacetsRef.current = EMPTY_SHELF_FACETS;
+  }
   if (syncFilterFacets !== null) lastFacetsRef.current = syncFilterFacets;
+  useLayoutEffect(() => {
+    setDeferredFacetsState((prev) =>
+      prev.spaceKey === resolvedSpaceKey
+        ? prev
+        : { spaceKey: resolvedSpaceKey, index: null, selection: null, facets: EMPTY_SHELF_FACETS },
+    );
+  }, [resolvedSpaceKey]);
   useEffect(() => {
     if (syncFilterFacets !== null || deferredFacetsFresh) return;
     let cancelled = false;
     const compute = () => {
       if (cancelled) return;
       const computed = buildShelfFilterFacets(shelfFilterIndex, filterSelection, shelfFilterIndex.nowMs, { includeTitles: false });
+      lastFacetsSpaceRef.current = resolvedSpaceKey;
       lastFacetsRef.current = computed;
       setDeferredFacetsState((prev) =>
-        prev.index === shelfFilterIndex && prev.selection === filterSelection && prev.facets === computed
+        prev.spaceKey === resolvedSpaceKey &&
+        prev.index === shelfFilterIndex &&
+        prev.selection === filterSelection &&
+        prev.facets === computed
           ? prev
-          : { index: shelfFilterIndex, selection: filterSelection, facets: computed },
+          : { spaceKey: resolvedSpaceKey, index: shelfFilterIndex, selection: filterSelection, facets: computed },
       );
     };
     const win = typeof window !== "undefined" ? (window as Window & {
@@ -248,7 +272,7 @@ export function useShelfDataProjection({ entries, organization, scope, activeCus
     }
     const timer = setTimeout(compute, 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [syncFilterFacets, deferredFacetsFresh, shelfFilterIndex, filterSelection]);
+  }, [resolvedSpaceKey, syncFilterFacets, deferredFacetsFresh, shelfFilterIndex, filterSelection]);
   const filterFacets = syncFilterFacets
     ?? (deferredFacetsFresh ? deferredFacetsState.facets : lastFacetsRef.current);
   const { visible, items } = useShelfItems(filteredEntries, grouping.mode, sort);

@@ -212,22 +212,6 @@
   width: min(320px, calc(100vw - 24px));
 }
 
-/* 手机顶栏原地滑出搜索行 */
-.shelf-mobile-search-active {
-  animation: shelf-mobile-search-in 180ms var(--ease-emphasized) both;
-}
-
-@keyframes shelf-mobile-search-in {
-  from {
-    opacity: 0;
-    transform: translate3d(10px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 .shelf-search-row {
   display: flex;
   align-items: center;
@@ -1086,8 +1070,7 @@
 /* 减少动效：按压改为静态变暗，不缩放；菜单与面板直接出现/消失。 */
 :root[data-motion="reduced"] .shelf-resume-stage { --resume-motion: 0ms; }
 :root[data-motion="reduced"] .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box,
-:root[data-motion="reduced"] .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box,
-:root[data-motion="reduced"] .shelf-mobile-search-active { animation: none; }
+:root[data-motion="reduced"] .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box { animation: none; }
 :root[data-motion="reduced"] .shelf-view .shelf-card[data-press] .shelf-cover-box {
   transform: none;
   opacity: 0.8;
@@ -1107,8 +1090,7 @@
 @media (prefers-reduced-motion: reduce) {
   .shelf-resume-stage { --resume-motion: 0ms; }
   .shelf-quick-filter-anchor.is-expanded .shelf-quick-filter-box,
-  .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box,
-  .shelf-mobile-search-active { animation: none; }
+  .shelf-titlebar-search-anchor.is-expanded .shelf-quick-filter-box { animation: none; }
   .shelf-view .shelf-card[data-press] .shelf-cover-box {
     transform: none;
     opacity: 0.8;
