@@ -2,6 +2,10 @@ import { defineMessages } from "../defineMessages";
 
 /** Release note bullets, referenced by version in config/releaseNotes. */
 export const releaseNotes = defineMessages("releaseNotes", {
+  "releaseNotes.1.1.2.shelfZeroFlicker": "全面消除书架日常操作中的画面闪烁与跳动：在左侧栏切换文件夹、归类方式、自定义书架或进入隐私空间时，界面原地顺滑刷新，不再出现短暂闪白或书卡乱飞；开书、删书、保存进度等瞬时操作不再让整个窗口灰暗一闪；进出批量多选、手机端展开搜索以及切换筛选标签时，顶栏与筛选面板稳固不动，小屏电脑也能完整看到筛选底部按钮。",
+  "releaseNotes.1.1.2.settingsAndReaderSmoothPanels": "优化设置页与阅读浮层的切换连贯性：桌面与平板双栏设置切换分类时原地秒切，未保存的输入内容与浏览位置不再丢失；阅读时从排版面板进入字体或显示设置再返回不再出现双重残影，关闭排版面板时磨砂质感平滑淡出不闪白；在 AI 助手的「前情提要」与「书内问答」间来回切换时保留输入草稿与正在生成的回答；拖动阅读进度条或连续跳转章节时，底部返回／前进按钮不再反复弹跳或挤动页码。",
+  "releaseNotes.1.1.2.touchHoverAndTactilePolish": "全面打磨触屏点击与按键按压手感：手机与平板点按书卡、工具栏或选项后不再留下悬停高亮或卡片浮起粘连，二合一触屏电脑用手指点按也不再闪出系统灰蓝点击块；字体列表选中与悬停样式现已对齐全应用的圆角内缩质感；朗读播放、云同步与 AI 问答中的切换按钮点击瞬间响应干脆，不再短暂失焦闪烁。",
+
   "releaseNotes.1.1.1.listMarkerOverflowCompat": "修复部分书籍自带超长编号目录或零缩进列表在分页阅读时，左边序号被裁切、下一页序号渗到右边缘的问题（#84）：现自动收拢溢出列表序号，翻页动画过程中编号也清晰可见，同时保留正常列表原有缩进排版。",
   "releaseNotes.1.1.1.multiChapterPerfAndProgress": "大幅提升两千章以上超长书籍与百页超大单章的操作流畅度（#84）：开书后的全书进度统计提速至约 3 倍且后台静默完成、不再拖慢翻页或打开排版设置，进章等待更短、长目录打开与拖拽更轻快，进度统计完成前底栏也不再错显异常百分比。",
   "releaseNotes.1.1.1.androidPdfWebViewCompat": "修复部分旧版 Android System WebView 手机打开本地 PDF 时一直停在「加载中」的问题（#84）：换用全版本兼容的离线 PDF 解析组件，并补齐异常与超时保护，遇到异常文件会及时清晰提示而不再无限转圈。",
