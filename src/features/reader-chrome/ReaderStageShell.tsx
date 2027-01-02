@@ -707,7 +707,7 @@ export const ReaderStageShell = memo(function ReaderStageShell({
               ) : null}
             </PanelPaintWarmup>
           )}
-          {((menuOpen && !displaySettingsOpen && !fontSettingsOpen) || openingAa) && (
+          {(menuOpen || openingAa) && (
             <AaPopover
               key={bookKey}
               open={menuOpen && !displaySettingsOpen && !fontSettingsOpen}

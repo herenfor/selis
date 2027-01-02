@@ -405,13 +405,14 @@ export const AaPopover = React.memo(function AaPopover({
   const [subpageReturn, setSubpageReturn] = useState(false);
   const editingIndex = editingThemeId && customThemes ? customThemes.themes.findIndex((item) => item.id === editingThemeId) : -1;
   const editingTheme = editingIndex >= 0 ? customThemes!.themes[editingIndex] : null;
+  const effectiveOpen = open && !suspended;
   useEffect(() => {
-    if (!open) {
+    if (!effectiveOpen) {
       setEditingThemeId(null);
       setTurnPickerOpen(false);
       setSubpageReturn(false);
     }
-  }, [open]);
+  }, [effectiveOpen]);
   useEffect(() => {
     if (readingMode === "scroll") setTurnPickerOpen(false);
   }, [readingMode]);
@@ -423,10 +424,14 @@ export const AaPopover = React.memo(function AaPopover({
     setSubpageReturn(true);
     setTurnPickerOpen(false);
   };
-  useDismissLayer(open && turnPickerOpen, closeTurnPicker, "overlay");
+  useDismissLayer(effectiveOpen && turnPickerOpen, closeTurnPicker, "overlay");
   const currentTurnOption = TURN_ANIMATION_OPTIONS.find((item) => item.value === turnAnimation) ?? TURN_ANIMATION_OPTIONS[0];
-  const { isClosing, requestClose } = useMenuClose(onClose, open);
-  const visible = open || isClosing;
+  const { isClosing, requestClose, cancelClose } = useMenuClose(onClose, effectiveOpen);
+  const closing = isClosing && !suspended;
+  const visible = effectiveOpen || closing;
+  useLayoutEffect(() => {
+    if (suspended) cancelClose();
+  }, [suspended, cancelClose]);
   // The closed "detailed" warm-up draws Advanced open; it is not a choice the reader made.
   const warmDetailed = !visible && !suspended && paintWarm === "detailed";
   const advancedShown = advancedOpen || warmDetailed;
@@ -462,7 +467,7 @@ export const AaPopover = React.memo(function AaPopover({
   const [bookType, setBookType] = useState<BookTypography>({});
   const unsetKey = [lineHeight, fontWeight, letterSpacingPx, wordSpacingPx].map((value) => value === undefined ? "u" : "s").join("");
   useEffect(() => {
-    if (!open) return;
+    if (!effectiveOpen) return;
     const doc = dialogRef.current?.ownerDocument ?? (typeof document === "undefined" ? null : document);
     if (!doc) return;
     // A cleared value reaches the page after its re-layout.
@@ -478,7 +483,7 @@ export const AaPopover = React.memo(function AaPopover({
       }));
     }, 250);
     return () => clearTimeout(timer);
-  }, [open, unsetKey]);
+  }, [effectiveOpen, unsetKey]);
   const autoMargins = autoMarginEstimate({
     fontSizePx: fontSize,
     scroll: readingMode === "scroll",
@@ -529,7 +534,7 @@ export const AaPopover = React.memo(function AaPopover({
   const sliderHost = useSliderFocus(dialogRef, (row) => {
     setFocusRow(row);
     onLivePreviewChangeRef.current?.(row !== null);
-  }, open);
+  }, effectiveOpen);
 
   // 边距参考线：拖边距时，画阅读器实际排出的正文框（读当前显示的已排版几何，
   // 不在这里推算自动边距）；每次重排发布就绪后重读，拿不到就不画。
@@ -552,14 +557,14 @@ export const AaPopover = React.memo(function AaPopover({
 
   // 打开即把焦点交给面板：Tab 从面板内开始，方向键不再落到背后的正文。
   useEffect(() => {
-    if (open) dialogRef.current?.focus({ preventScroll: true });
-  }, [open]);
+    if (effectiveOpen) dialogRef.current?.focus({ preventScroll: true });
+  }, [effectiveOpen]);
   const bodyRef = useRef<HTMLDivElement>(null);
   useScrollEdgeFade(bodyRef);
   // 手机：固定高度的底部面板；把手或内容在顶部时下拉关闭（不再上拉展开）。
   const { dragging, grip, reset: resetSheet } = useSheetDrag({
     sheetRef: dialogRef,
-    disabled: isClosing || !open || focusRow !== null,
+    disabled: closing || !effectiveOpen || focusRow !== null,
     onDismiss: requestClose,
     contentRef: bodyRef,
     contentDragEnabled: () => Boolean(dialogRef.current?.closest('.app[data-mobile-chrome="true"][data-layout="compact"]')),
@@ -571,12 +576,12 @@ export const AaPopover = React.memo(function AaPopover({
   // it keeps its place and returns as is.
   const [resumed, setResumed] = useState(false);
   useLayoutEffect(() => {
-    if (open) return;
+    if (effectiveOpen) return;
     setResumed(suspended);
     if (suspended) return;
     resetSheet();
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [open, suspended]);
+  }, [effectiveOpen, suspended]);
   // The "detailed" warm-up draws the lower part of the page, then puts it back.
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -586,13 +591,13 @@ export const AaPopover = React.memo(function AaPopover({
   onPreparedRef.current = onPrepared;
   const prepared = useRef(false);
   useLayoutEffect(() => {
-    if (open || prepared.current) return;
+    if (effectiveOpen || suspended || prepared.current) return;
     prepared.current = true;
     // Style and layout at the real size and theme. visibility:hidden is not
     // painted, so this prepares DOM and layout only, not the first raster.
     dialogRef.current?.getBoundingClientRect();
     onPreparedRef.current?.();
-  }, [open]);
+  }, [effectiveOpen, suspended]);
 
   /** A set value turns the value into a button that clears it (`reset`). */
   const sliderRow = (key: string, label: string, slider: React.ReactNode, value: string, reset?: { label: string; onReset(): void }) => (
@@ -778,7 +783,7 @@ export const AaPopover = React.memo(function AaPopover({
         )}
         {onCustomCssChange && (
           <CustomCssTemplateSection customCss={customCss} onCustomCssChange={onCustomCssChange}
-            open={cssOpen} popoverOpen={open} onToggleOpen={() => setCssOpen((v) => !v)} />
+            open={cssOpen} popoverOpen={effectiveOpen} onToggleOpen={() => setCssOpen((v) => !v)} />
         )}
       </div>
 
@@ -810,7 +815,7 @@ export const AaPopover = React.memo(function AaPopover({
     <>
       {visible && (
         <div
-          className={`aa-popover-backdrop${isClosing ? " is-closing" : ""}${resumed ? " is-resumed" : ""}`}
+          className={`aa-popover-backdrop${closing ? " is-closing" : ""}${resumed && !closing ? " is-resumed" : ""}`}
           onClick={requestClose}
           aria-hidden="true"
         />
@@ -821,7 +826,7 @@ export const AaPopover = React.memo(function AaPopover({
       )}
       <div
         ref={dialogRef}
-        className={`aa-popover${visible ? "" : " is-warm"}${!visible && paintWarm ? " is-paint-warm" : ""}${visible && resumed ? " is-resumed" : ""}${isClosing ? " is-closing" : ""}${dragging ? " is-dragging" : ""}`}
+        className={`aa-popover${visible ? "" : " is-warm"}${!visible && suspended ? " is-suspended" : ""}${!visible && !suspended && paintWarm ? " is-paint-warm" : ""}${visible && resumed && !closing ? " is-resumed" : ""}${closing ? " is-closing" : ""}${dragging ? " is-dragging" : ""}`}
         role="dialog"
         tabIndex={-1}
         aria-label={t("aa.dialog")}

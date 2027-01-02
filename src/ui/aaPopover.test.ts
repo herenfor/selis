@@ -495,6 +495,64 @@ describe("Aa 单层紧凑面板", () => {
     });
     expect(scroll).not.toContain("插图排版");
   });
+
+  it("P1-1: suppresses exit closing animation on suspend, preserves scroll on resume, and keeps backdrop-filter during close", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(process.cwd(), "src/ui/aaPopover.css"), "utf8");
+    const closingBlock = css.match(/\.aa-popover\.is-closing\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(closingBlock).toContain("animation: var(--popover-exit);");
+    expect(closingBlock).not.toContain("backdrop-filter: none");
+    expect(closingBlock).not.toContain("-webkit-backdrop-filter: none");
+    // Vendor-prefixed -webkit-backdrop-filter must always precede standard backdrop-filter so
+    // LightningCSS preserves the unprefixed property in production bundles.
+    for (const [, block] of css.matchAll(/\{([^{}]+)\}/g)) {
+      const webkitIdx = block.search(/(?:^|[;\s])-webkit-backdrop-filter\s*:/);
+      const stdIdx = block.search(/(?:^|[;\s])backdrop-filter\s*:/);
+      if (webkitIdx >= 0 && stdIdx >= 0) {
+        expect(webkitIdx).toBeLessThan(stdIdx);
+      }
+    }
+    expect(css).toMatch(/\.aa-popover\.is-warm,\s*\.aa-popover\.is-suspended\s*\{[^}]*animation:\s*none\s*!important;/s);
+    expect(css).toContain(".aa-popover.is-warm:not(.is-paint-warm):not(.is-suspended)");
+
+    const dom = createReactDomHarness({ resizeObserver: true, animationFrames: 0 });
+    const onClose = vi.fn();
+    const onPrepared = vi.fn();
+    try {
+      await dom.render(createElement(AaPopover, { ...baseProps, open: true, suspended: false, onClose, onPrepared }));
+      const popover = dom.container.querySelector(".aa-popover") as HTMLElement;
+      const body = dom.container.querySelector(".aa-main-body") as HTMLElement;
+      body.scrollTop = 148;
+
+      // Even if a backdrop close started, entering suspended cancels exit animation immediately.
+      await dom.click(dom.container.querySelector(".aa-popover-backdrop")!);
+      expect(popover.classList.contains("is-closing")).toBe(true);
+
+      await dom.render(createElement(AaPopover, { ...baseProps, open: false, suspended: true, onClose, onPrepared }));
+      expect(popover.classList.contains("is-closing")).toBe(false);
+      expect(popover.classList.contains("is-warm")).toBe(true);
+      expect(popover.classList.contains("is-suspended")).toBe(true);
+      expect(dom.container.querySelector(".aa-popover-backdrop")).toBeNull();
+      expect(body.scrollTop).toBe(148);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onPrepared).not.toHaveBeenCalled();
+
+      // Returning from sub-page resumes cleanly in place without resetting scroll.
+      await dom.render(createElement(AaPopover, { ...baseProps, open: true, suspended: false, onClose }));
+      expect(popover.classList.contains("is-resumed")).toBe(true);
+      expect(popover.classList.contains("is-suspended")).toBe(false);
+      expect(popover.classList.contains("is-closing")).toBe(false);
+      expect(body.scrollTop).toBe(148);
+
+      // Dismissing Aa after a sub-page round-trip clears is-resumed so is-closing animates out.
+      await dom.click(dom.container.querySelector(".aa-popover-backdrop")!);
+      expect(popover.classList.contains("is-closing")).toBe(true);
+      expect(popover.classList.contains("is-resumed")).toBe(false);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });
 
 describe("Aa 自定义主题", () => {
