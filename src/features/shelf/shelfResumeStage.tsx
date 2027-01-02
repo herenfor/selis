@@ -609,7 +609,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
   useEffect(() => {
     if (!activeBook) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isComposingKey(e) || hasDismissOverlay()) return;
+      if (busy || isComposingKey(e) || hasDismissOverlay()) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
@@ -624,7 +624,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeBook, onOpen]);
+  }, [activeBook, busy, onOpen]);
 
   const otherReadingBooks = useMemo(() => {
     if (!activeBook) return [];
@@ -653,7 +653,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
         className="shelf-more-reading-btn"
         type="button"
         tabIndex={collapsed ? -1 : 0}
-        onClick={() => setMoreOpen(!moreOpen)}
+        onClick={() => { if (!busy) setMoreOpen(!moreOpen); }}
         aria-expanded={moreOpen}
         title={t("shelf.resume.more.tip")}
       >
@@ -672,6 +672,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                 key={b.id}
                 className={`shelf-more-reading-item${b.id === activeBook.id ? " active" : ""}`}
                 onClick={() => {
+                  if (busy) return;
                   setSelectedId(b.id);
                   setMoreOpen(false);
                 }}
@@ -687,6 +688,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (busy) return;
                     onOpen(b.id);
                     setMoreOpen(false);
                   }}
@@ -706,8 +708,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       className="shelf-resume-continue"
       type="button"
       tabIndex={collapsed ? 0 : -1}
-      onClick={() => onOpen(activeBook.id)}
-      disabled={busy}
+      onClick={() => { if (!busy) onOpen(activeBook.id); }}
     >
       <span>{t("shelf.resume.continue")}</span>
       <ArrowRightIcon />
@@ -719,7 +720,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       className="shelf-resume-toggle-btn"
       type="button"
       tabIndex={collapsed ? 0 : -1}
-      onClick={toggleCollapse}
+      onClick={() => { if (!busy) toggleCollapse(); }}
       title={t("shelf.resume.expand.tip")}
       aria-label={t("shelf.resume.expand")}
       aria-expanded={false}
@@ -733,8 +734,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       className="shelf-btn-resume"
       type="button"
       tabIndex={collapsed ? -1 : 0}
-      onClick={() => onOpen(activeBook.id)}
-      disabled={busy}
+      onClick={() => { if (!busy) onOpen(activeBook.id); }}
       title={t("shelf.resume.continueReading.tip")}
     >
       <span>{t("shelf.resume.continueReading")}</span>
@@ -748,7 +748,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       className="shelf-resume-toggle-btn"
       type="button"
       tabIndex={collapsed ? -1 : 0}
-      onClick={toggleCollapse}
+      onClick={() => { if (!busy) toggleCollapse(); }}
       title={t("shelf.resume.collapse.tip")}
       aria-label={t("shelf.resume.collapse")}
       aria-expanded={true}
@@ -762,7 +762,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
       className="shelf-resume-compact-open"
       type="button"
       tabIndex={collapsed ? 0 : -1}
-      onClick={() => onOpen(activeBook.id)}
+      onClick={() => { if (!busy) onOpen(activeBook.id); }}
       title={t("shelf.resume.open", { title: activeBook.title })}
     >
       <span className="shelf-resume-mini-cover" aria-hidden="true">
@@ -786,7 +786,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
         className="shelf-resume-cover-box"
         type="button"
         tabIndex={collapsed ? -1 : 0}
-        onClick={() => onOpen(activeBook.id)}
+        onClick={() => { if (!busy) onOpen(activeBook.id); }}
         title={t("shelf.resume.open", { title: activeBook.title })}
       >
         <Cover entry={activeBook} provider={provider} />
@@ -805,7 +805,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
           className="shelf-resume-title"
           type="button"
           tabIndex={collapsed ? -1 : 0}
-          onClick={() => onOpen(activeBook.id)}
+          onClick={() => { if (!busy) onOpen(activeBook.id); }}
           title={activeBook.title}
         >
           {activeBook.title}
@@ -851,8 +851,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                         className="shelf-resume-recent-thumb"
                         type="button"
                         tabIndex={collapsed ? 0 : -1}
-                        disabled={busy}
-                        onClick={() => setSelectedId(b.id)}
+                        onClick={() => { if (!busy) setSelectedId(b.id); }}
                         title={`${t("shelf.resume.switchTo", { title: b.title })} · ${shelfProgressLabel(b)}`}
                         aria-label={t("shelf.resume.switchTo", { title: b.title })}
                       >
@@ -864,8 +863,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                         className="shelf-resume-recent-overflow"
                         type="button"
                         tabIndex={collapsed ? 0 : -1}
-                        disabled={busy}
-                        onClick={toggleCollapse}
+                        onClick={() => { if (!busy) toggleCollapse(); }}
                         title={t("shelf.resume.expand.tip")}
                         aria-label={t("shelf.resume.more", { count: readingBooks.length })}
                       >
@@ -912,8 +910,7 @@ export const ShelfResumeStage = memo(function ShelfResumeStage({
                           className="shelf-resume-recent-card"
                           type="button"
                           tabIndex={collapsed ? -1 : 0}
-                          disabled={busy}
-                          onClick={() => onOpen(b.id)}
+                          onClick={() => { if (!busy) onOpen(b.id); }}
                           title={t("shelf.resume.open", { title: b.title })}
                         >
                           <span className="shelf-resume-recent-card-cover" aria-hidden="true">

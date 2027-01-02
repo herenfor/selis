@@ -503,15 +503,17 @@ export function SelectionExplainPopover({
           disabled={isStreaming}
           onChange={(event) => setFollowUp(event.target.value)}
         />
-        {isStreaming ? (
-          <button type="button" className="byok-ai-btn" onClick={cancel}>
-            {t("byokAi.selection.cancel")}
-          </button>
-        ) : (
-          <button type="submit" className="byok-ai-btn" disabled={!followUp.trim()}>
-            {t("byokAi.selection.send")}
-          </button>
-        )}
+        <button
+          type={isStreaming ? "button" : "submit"}
+          className="byok-ai-btn"
+          disabled={!isStreaming && !followUp.trim()}
+          onClick={isStreaming ? (event) => {
+            event.preventDefault();
+            cancel();
+          } : undefined}
+        >
+          {isStreaming ? t("byokAi.selection.cancel") : t("byokAi.selection.send")}
+        </button>
       </form>
     </section>
   );

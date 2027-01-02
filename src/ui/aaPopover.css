@@ -33,8 +33,8 @@
   border: var(--hairline) solid var(--ui-border-control);
   border-radius: var(--r-lg);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
   user-select: none;
   -webkit-user-select: none;
   transform-origin: top right; /* under the Aa button */
@@ -46,15 +46,14 @@
 }
 
 .aa-popover.is-closing {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   animation: var(--popover-exit);
   pointer-events: none;
 }
 
-/* Kept mounted while closed (prepared when a book opens): real size and theme,
-   never painted or hit. Removing the class plays the normal entrance. */
-.aa-popover.is-warm {
+/* Kept mounted while closed (prepared when a book opens) or suspended behind a
+   sub-page: real size and theme, hidden without exit animation. */
+.aa-popover.is-warm,
+.aa-popover.is-suspended {
   visibility: hidden;
   pointer-events: none;
   animation: none !important;
@@ -474,14 +473,15 @@
 .app[data-touch-ui="true"] .aa-popover {
   /* Opaque panel surface; cards sit on it. No blur on touch. */
   background: var(--panel-surface);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   will-change: transform, opacity;
 }
 
 /* 触屏端预热后的 Aa 面板保持在阅读底图之下的 0.1% 透明合成层，避免退回 visibility: hidden
-   触发 Android WebView 立即驱逐 GPU 瓦片、导致首次点开时重新光栅化整张面板。 */
-:where(:root:not([data-motion="reduced"])) .app[data-touch-ui="true"] .aa-popover.is-warm:not(.is-paint-warm) {
+   触发 Android WebView 立即驱逐 GPU 瓦片、导致首次点开时重新光栅化整张面板；
+   进入子页挂起态（.is-suspended）时保持隐藏，不与子页产生底层叠影。 */
+:where(:root:not([data-motion="reduced"])) .app[data-touch-ui="true"] .aa-popover.is-warm:not(.is-paint-warm):not(.is-suspended) {
   visibility: visible;
   opacity: 0.001;
   z-index: -1;
@@ -823,8 +823,8 @@
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .aa-popover [data-slider-focused] {

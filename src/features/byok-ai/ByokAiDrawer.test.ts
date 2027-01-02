@@ -136,7 +136,7 @@ describe("ByokAiDrawer", () => {
       await dom.click(buttonWithText(dom.container, "书内问答"));
       const input = dom.container.querySelector<HTMLInputElement>(".byok-ai-qa-form input");
       expect(input?.placeholder).toBe("输入关于本书的问题…");
-      expect(dom.container.querySelector(".byok-ai-empty")?.textContent)
+      expect(dom.container.querySelector(".byok-ai-pane.is-qa .byok-ai-empty")?.textContent)
         .toBe("在下方输入问题，AI 会只依据本书允许范围内检索并回答。");
       // Only the two scope toggles exist; there are no hardcoded suggestion chips.
       expect(dom.container.querySelectorAll(".byok-ai-chip")).toHaveLength(2);
@@ -375,5 +375,104 @@ describe("ByokAiDrawer", () => {
     const turnBlock = css.match(/\.byok-ai-turn-user,\s*\.byok-ai-turn-assistant\s*\{[^}]+\}/)?.[0] ?? "";
     expect(turnBlock).toContain("flex: none;");
     expect(turnBlock).toContain("min-width: 0;");
+  });
+
+  it("P1-4: keeps visited tabs lazily mounted via hidden without losing Q&A draft, live stream, or scroll position", async () => {
+    let emitDelta: ((chunk: string) => void) | undefined;
+    let capturedSignal: AbortSignal | undefined;
+    let finishStream: (() => void) | undefined;
+    mocks.runBookQaAgent.mockImplementationOnce((options: {
+      signal?: AbortSignal;
+      onDelta?: (text: string) => void;
+    }) => {
+      emitDelta = options.onDelta;
+      capturedSignal = options.signal;
+      options.onDelta?.("流式前半段");
+      return new Promise((resolve) => {
+        finishStream = () => resolve({
+          answer: "流式前半段＋后台续写",
+          citations: [],
+          trace: [],
+          cancelled: false,
+        });
+      });
+    });
+
+    const dom = createReactDomHarness();
+    try {
+      const book = makeBook(["第一章正文", "第二章正文"]);
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book,
+        bookHash: "drawer-keep-alive",
+        spineIndex: 1,
+        config: readyConfig,
+        onJumpToCitation: vi.fn(),
+      }));
+
+      // Lazy mount: only recap tab host exists initially.
+      expect(dom.container.querySelector('[data-tab="recap"]')).not.toBeNull();
+      expect(dom.container.querySelector('[data-tab="qa"]')).toBeNull();
+      const recapPane = dom.container.querySelector<HTMLElement>('[data-tab="recap"] .byok-ai-pane')!;
+      recapPane.scrollTop = 90;
+
+      // Switch to Q&A tab: recap stays mounted & hidden; Q&A mounts.
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      const recapHost = dom.container.querySelector<HTMLElement>('[data-tab="recap"]')!;
+      const qaHost = dom.container.querySelector<HTMLElement>('[data-tab="qa"]')!;
+      expect(recapHost.hidden).toBe(true);
+      expect(qaHost.hidden).toBe(false);
+
+      const qaInput = qaHost.querySelector<HTMLInputElement>(".byok-ai-qa-form input")!;
+      const transcript = qaHost.querySelector<HTMLElement>(".byok-ai-transcript")!;
+
+      // Enter draft text, switch to recap, and return: input node & draft stay intact.
+      await dom.run(() => {
+        qaInput.value = "尚未发送的草稿问题";
+        Simulate.change(qaInput);
+      });
+      transcript.scrollTop = 140;
+
+      await dom.click(buttonWithText(dom.container, "前情提要"));
+      expect(recapHost.hidden).toBe(false);
+      expect(qaHost.hidden).toBe(true);
+      expect(recapPane.scrollTop).toBe(90);
+
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      expect(qaHost.querySelector<HTMLInputElement>(".byok-ai-qa-form input")).toBe(qaInput);
+      expect(qaInput.value).toBe("尚未发送的草稿问题");
+      expect(transcript.scrollTop).toBe(140);
+
+      // Start a live Q&A stream, switch away to recap while streaming, emit more deltas, then switch back.
+      await dom.run(() => { Simulate.submit(qaHost.querySelector("form")!); });
+      expect(qaHost.textContent).toContain("流式前半段");
+
+      await dom.click(buttonWithText(dom.container, "前情提要"));
+      expect(capturedSignal?.aborted).toBe(false);
+      await dom.run(() => { emitDelta?.("＋后台续写"); });
+      await dom.run(async () => {
+        finishStream?.();
+        await Promise.resolve();
+      });
+
+      await dom.click(buttonWithText(dom.container, "书内问答"));
+      expect(qaHost.textContent).toContain("流式前半段＋后台续写");
+
+      // Switching to another book resets back to recap and drops the previous book's mounted Q&A tab.
+      await dom.render(createElement(ByokAiDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        book,
+        bookHash: "drawer-keep-alive-next-book",
+        spineIndex: 0,
+        config: readyConfig,
+        onJumpToCitation: vi.fn(),
+      }));
+      expect(dom.container.querySelector('[data-tab="recap"]')).not.toBeNull();
+      expect(dom.container.querySelector('[data-tab="qa"]')).toBeNull();
+    } finally {
+      await dom.dispose();
+    }
   });
 });

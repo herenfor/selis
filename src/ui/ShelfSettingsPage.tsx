@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDismissLayer } from "./useDismissLayer";
 import type { IllustrationLayout, ReadingMode, Theme } from "../render/settings";
 import { getRuntimeCapabilities } from "../platform/runtimeCapabilities";
@@ -270,7 +270,8 @@ function areShelfSettingsPropsEqual(
     prev.presentation === next.presentation &&
     prev.warm === next.warm &&
     prev.theme === next.theme &&
-    prev.uiScale === next.uiScale
+    prev.uiScale === next.uiScale &&
+    prev.libraryServices === next.libraryServices
   );
 }
 
@@ -304,6 +305,35 @@ export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSet
   const split = props.presentation === "split";
   const twoPane = dialog || split;
   const [section, setSection] = useState<ShelfSettingsSection | null>(() => openingSection(twoPane, props.initialSection));
+  // Two-pane desktop/tablet layouts keep visited sections mounted lazily so switching
+  // left-rail categories never destroys drafts, scroll positions, or re-runs mount IPCs.
+  const [mountedSections, setMountedSections] = useState<ReadonlySet<ShelfSettingsSection>>(() => {
+    const initial = openingSection(twoPane, props.initialSection);
+    return initial ? new Set([initial]) : new Set();
+  });
+  const paneRefs = useRef<Partial<Record<ShelfSettingsSection, HTMLDivElement | null>>>({});
+  const paneScrollTopRef = useRef<Partial<Record<ShelfSettingsSection, number>>>({});
+  const activeTwoPaneSection = twoPane && props.warm !== "pages" ? section : null;
+  if (activeTwoPaneSection && !mountedSections.has(activeTwoPaneSection)) {
+    const next = new Set(mountedSections);
+    next.add(activeTwoPaneSection);
+    setMountedSections(next);
+  }
+  const selectTwoPaneSection = (nextId: ShelfSettingsSection): void => {
+    if (section && section !== nextId) {
+      const currentPane = paneRefs.current[section];
+      if (currentPane) paneScrollTopRef.current[section] = currentPane.scrollTop;
+    }
+    setSection(nextId);
+  };
+  useLayoutEffect(() => {
+    if (!activeTwoPaneSection) return;
+    const pane = paneRefs.current[activeTwoPaneSection];
+    const saved = paneScrollTopRef.current[activeTwoPaneSection];
+    if (pane && saved !== undefined && pane.scrollTop !== saved) {
+      pane.scrollTop = saved;
+    }
+  }, [activeTwoPaneSection]);
   // Phone stack: the sub page stays mounted while it slides out; once one has been
   // pushed, the home settles with the "returned" motion instead of replaying
   // its arrival.
@@ -348,14 +378,25 @@ export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSet
       setLocationOpen(false);
     }
   }, [props.open, props.initialSection, twoPane]);
-  // Reset phone stack state once the close transition finishes so reopening never
-  // flashes a stale subpage above the home sheet while prepared-hidden.
+  // Reset phone stack and cached two-pane sections once the close transition finishes
+  // so reopening never flashes a stale subpage and prepared-hidden stays lightweight.
   useEffect(() => {
-    if (!present && !props.open && !twoPane) {
-      setSection(null);
-      setStacked(false);
+    if (!present && !props.open) {
+      paneScrollTopRef.current = {};
+      if (!twoPane) {
+        setSection(null);
+        setStacked(false);
+        setMountedSections((prev) => (prev.size === 0 ? prev : new Set()));
+      } else {
+        const base = openingSection(true, props.initialSection);
+        setSection(base);
+        setMountedSections((prev) => {
+          if (base && prev.size === 1 && prev.has(base)) return prev;
+          return base ? new Set([base]) : new Set();
+        });
+      }
     }
-  }, [present, props.open, twoPane]);
+  }, [present, props.open, props.initialSection, twoPane]);
   // The phone home's sync row shows the last round before its page is opened.
   const syncRow = capabilities.supportsCloudSync && libraryServices;
   useEffect(() => {
@@ -648,7 +689,7 @@ export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSet
         )}
         <div className="shelf-settings-nav-list">
           {sections.map((item) => <button key={item.id} type="button" aria-current={item.id === current?.id ? "page" : undefined}
-            className={item.id === current?.id ? "active" : ""} onClick={() => setSection(item.id)}>
+            className={item.id === current?.id ? "active" : ""} onClick={() => selectTwoPaneSection(item.id)}>
             <span className="shelf-settings-nav-icon">{SECTION_ICONS[item.id]}</span>
             <span className="shelf-settings-nav-label">{item.navTitle ?? item.title}</span>
             {sectionDot(item.id) && <UpdateDot label={sectionDot(item.id) || undefined} />}
@@ -664,7 +705,25 @@ export const ShelfSettingsPage = memo(function ShelfSettingsPage(props: ShelfSet
         </header>
         {props.warm === "pages"
           ? sections.map((item) => <div className="shelf-settings-scroll is-warm-pane" key={item.id}><div className="shelf-settings-pane-inner">{item.render()}</div></div>)
-          : <div className="shelf-settings-scroll is-pane" key={current?.id}><div className="shelf-settings-pane-inner">{current?.render()}</div></div>}
+          : sections.map((item) => {
+            if (!mountedSections.has(item.id)) return null;
+            const active = item.id === current?.id;
+            return (
+              <div
+                className="shelf-settings-scroll is-pane"
+                key={item.id}
+                data-section={item.id}
+                hidden={!active}
+                aria-hidden={active ? undefined : true}
+                ref={(node) => { paneRefs.current[item.id] = node; }}
+                onScroll={(event) => {
+                  if (active) paneScrollTopRef.current[item.id] = event.currentTarget.scrollTop;
+                }}
+              >
+                <div className="shelf-settings-pane-inner">{item.render()}</div>
+              </div>
+            );
+          })}
       </section>
     </div>;
   } else {

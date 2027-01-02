@@ -45,8 +45,10 @@
   transition: background-color var(--ui-control-quick) var(--ui-ease), color var(--ui-control-quick) var(--ui-ease);
 }
 
-:is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button:hover:not(:disabled) {
-  color: var(--fg);
+@media (hover: hover) {
+  :is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button:hover:not(:disabled) {
+    color: var(--fg);
+  }
 }
 
 :is(.ui-segmented, .aa-segmented-capsule, .shelf-segmented, .lan-segmented) > button:is(.active, [aria-checked="true"], [aria-pressed="true"]) {
@@ -132,11 +134,16 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--ui-control-quick) var(--ui-ease), border-color var(--ui-control-quick) var(--ui-ease);
+  transition:
+    background-color var(--ui-control-quick) var(--ui-ease),
+    border-color var(--ui-control-quick) var(--ui-ease),
+    transform var(--ui-control-quick) var(--ui-ease);
 }
 
-.ui-btn:hover:not(:disabled) {
-  background: var(--ui-control-hover);
+@media (hover: hover) {
+  .ui-btn:hover:not(:disabled) {
+    background: var(--ui-control-hover);
+  }
 }
 
 .ui-btn.is-primary {
@@ -145,13 +152,39 @@
   color: var(--ui-on-solid-accent);
 }
 
-.ui-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
+@media (hover: hover) {
+  .ui-btn.is-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 88%, #000);
+  }
 }
 
 .ui-btn.is-danger {
   border-color: color-mix(in srgb, var(--ui-danger) 45%, transparent);
   color: var(--ui-danger);
+}
+
+.ui-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 15%, transparent);
+  transform: scale(0.97);
+  transition-duration: 0ms;
+}
+
+.ui-btn.is-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 80%, black);
+}
+
+.ui-btn.is-danger:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-danger) 16%, transparent);
+}
+
+:root[data-motion="reduced"] .ui-btn:active:not(:disabled) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 .ui-btn:disabled {
@@ -194,8 +227,10 @@
   color: var(--muted);
 }
 
-.ui-text-btn.is-muted:hover:not(:disabled) {
-  color: var(--fg);
+@media (hover: hover) {
+  .ui-text-btn.is-muted:hover:not(:disabled) {
+    color: var(--fg);
+  }
 }
 
 /* ---- Selectable mode/filter chip: quiet at rest, unmistakably accented when active. ---- */

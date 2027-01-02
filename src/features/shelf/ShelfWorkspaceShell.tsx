@@ -331,7 +331,7 @@ export const ShelfWorkspaceShell = memo(function ShelfWorkspaceShell({
         </div>
       )}
       <ShelfView
-        key={shelfSpaces.token ?? "library"}
+        spaceToken={shelfSpaces.token ?? "library"}
         shelfSwitch={shelfSwitch}
         libraryServices={libraryServices}
         compact={phoneChrome}

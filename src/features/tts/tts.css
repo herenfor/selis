@@ -144,8 +144,10 @@
   cursor: pointer;
 }
 
-.tts-bar-copy-btn:hover {
-  background: var(--btn-hover);
+@media (hover: hover) {
+  .tts-bar-copy-btn:hover {
+    background: var(--btn-hover);
+  }
 }
 
 .tts-bar-headline {
@@ -234,8 +236,10 @@
   white-space: nowrap;
 }
 
-.tts-pill-btn:hover {
-  background: var(--ui-control-hover);
+@media (hover: hover) {
+  .tts-pill-btn:hover {
+    background: var(--ui-control-hover);
+  }
 }
 
 .tts-pill-btn.is-accent {
@@ -649,8 +653,10 @@
   transition: background-color 160ms ease, color 160ms ease;
 }
 
-.tts-focus-line:hover {
-  background: var(--btn-hover);
+@media (hover: hover) {
+  .tts-focus-line:hover {
+    background: var(--btn-hover);
+  }
 }
 
 .tts-focus-line.is-active {

@@ -44,14 +44,16 @@
   height: 14px;
 }
 
-.ui-quiet-btn:hover:not(:disabled) {
-  background: var(--btn-tint-hover);
-  color: var(--fg);
-}
+@media (hover: hover) {
+  .ui-quiet-btn:hover:not(:disabled) {
+    background: var(--btn-tint-hover);
+    color: var(--fg);
+  }
 
-.ui-quiet-btn.is-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-danger) 15%, transparent);
-  color: var(--ui-danger);
+  .ui-quiet-btn.is-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ui-danger) 15%, transparent);
+    color: var(--ui-danger);
+  }
 }
 
 .ui-quiet-btn.is-primary {

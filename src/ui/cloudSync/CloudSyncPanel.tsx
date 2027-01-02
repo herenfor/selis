@@ -350,13 +350,16 @@ function ConnectForm({ status }: { status: CloudSyncStatus }) {
       {preview.issues.length > 0 && <p className="cloud-sync-muted">{t("cloudSync.preview.issues", { count: preview.issues.length })}</p>}
     </div>}
     <div className="shelf-settings-actions">
-      {preview
-        ? <button type="button" className="ui-btn is-primary" disabled={disabled || deviceLabel.trim() === ""} onClick={() => void connect()}>
-          {busy === "connect" ? t("cloudSync.connecting") : t(preview.existingSpaceId ? "cloudSync.connectMerge" : "cloudSync.connectNew")}
-        </button>
-        : <button type="button" className="ui-btn is-primary" disabled={disabled || !ready} onClick={() => void test()}>
-          {busy === "test" ? t("cloudSync.testing") : t("cloudSync.test")}
-        </button>}
+      <button
+        type="button"
+        className="ui-btn is-primary"
+        disabled={preview ? (disabled || deviceLabel.trim() === "") : (disabled || !ready)}
+        onClick={() => void (preview ? connect() : test())}
+      >
+        {preview
+          ? (busy === "connect" ? t("cloudSync.connecting") : t(preview.existingSpaceId ? "cloudSync.connectMerge" : "cloudSync.connectNew"))
+          : (busy === "test" ? t("cloudSync.testing") : t("cloudSync.test"))}
+      </button>
     </div>
   </div>;
 }
@@ -430,19 +433,25 @@ function ConnectedView({
         </div>
         {status.phase === "syncing" && <span className="about-spinner" aria-hidden="true" />}
         <div className="shelf-settings-actions">
-          {running
-            ? confirm === "stop"
-              ? <>
-                <button type="button" className="ui-btn is-danger" disabled={busy} onClick={() => void act(cloudSyncNative.cancel)}>{t("cloudSync.stop")}</button>
-                <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
-              </>
-              : <button
-                type="button"
-                className="ui-btn"
-                disabled={busy}
-                onClick={() => transferBusy ? setConfirm("stop") : void act(cloudSyncNative.cancel)}
-              >{t("cloudSync.stop")}</button>
-            : <button type="button" className="ui-btn is-primary" disabled={busy} onClick={() => void act(() => cloudSyncNative.trigger("manual"))}>{t("cloudSync.syncNow")}</button>}
+          <button
+            type="button"
+            className={running ? (confirm === "stop" ? "ui-btn is-danger" : "ui-btn") : "ui-btn is-primary"}
+            disabled={busy}
+            onClick={() => {
+              if (!running) {
+                void act(() => cloudSyncNative.trigger("manual"));
+              } else if (confirm === "stop" || !transferBusy) {
+                void act(cloudSyncNative.cancel);
+              } else {
+                setConfirm("stop");
+              }
+            }}
+          >
+            {running ? t("cloudSync.stop") : t("cloudSync.syncNow")}
+          </button>
+          {running && confirm === "stop" && (
+            <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
+          )}
         </div>
       </div>
       {running && confirm === "stop" && (
@@ -458,13 +467,20 @@ function ConnectedView({
       <div className="shelf-settings-card-title">{t("cloudSync.identity.title")}</div>
       <p className="shelf-settings-note">{t("cloudSync.identity.detail")}</p>
       <div className="shelf-settings-actions">
-        {confirm === "identity"
-          ? <>
-            <span className="cloud-sync-confirm">{t("cloudSync.identity.confirm")}</span>
-            <button type="button" className="ui-btn is-danger" disabled={busy} onClick={() => void act(cloudSyncNative.resetIdentity)}>{t("cloudSync.identity.reset")}</button>
-            <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
-          </>
-          : <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm("identity")}>{t("cloudSync.identity.reset")}</button>}
+        {confirm === "identity" && (
+          <span className="cloud-sync-confirm">{t("cloudSync.identity.confirm")}</span>
+        )}
+        <button
+          type="button"
+          className={confirm === "identity" ? "ui-btn is-danger" : "ui-btn"}
+          disabled={busy}
+          onClick={() => confirm === "identity" ? void act(cloudSyncNative.resetIdentity) : setConfirm("identity")}
+        >
+          {t("cloudSync.identity.reset")}
+        </button>
+        {confirm === "identity" && (
+          <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
+        )}
       </div>
     </div>}
 
@@ -526,12 +542,17 @@ function ConnectedView({
         </p>
       )}
       <div className="shelf-settings-actions">
-        {confirm === "disconnect"
-          ? <>
-            <button type="button" className="ui-btn is-danger" disabled={busy} onClick={() => void act(cloudSyncNative.disconnect)}>{t("cloudSync.disconnect")}</button>
-            <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
-          </>
-          : <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm("disconnect")}>{t("cloudSync.disconnect")}</button>}
+        <button
+          type="button"
+          className={confirm === "disconnect" ? "ui-btn is-danger" : "ui-btn"}
+          disabled={busy}
+          onClick={() => confirm === "disconnect" ? void act(cloudSyncNative.disconnect) : setConfirm("disconnect")}
+        >
+          {t("cloudSync.disconnect")}
+        </button>
+        {confirm === "disconnect" && (
+          <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirm(null)}>{t("cloudSync.cancel")}</button>
+        )}
       </div>
     </div>
   </>;

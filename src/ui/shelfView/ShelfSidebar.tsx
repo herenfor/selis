@@ -349,6 +349,7 @@ export function ShelfSidebar({
   }
 
   function handleSelectAllBooks() {
+    if (busy) return;
     if (isPrivateSpace && shelfSwitch && shelfSwitch.active !== "library") {
       shelfSwitch.onSelect("library");
     }
@@ -359,6 +360,7 @@ export function ShelfSidebar({
   }
 
   function handleSelectFolder(folderId: string) {
+    if (busy) return;
     leaveCustomShelf();
     if (grouping.active) grouping.back();
     setScope({ type: "folder", folderId });
@@ -366,11 +368,13 @@ export function ShelfSidebar({
   }
 
   function handleCreateFolder() {
+    if (busy) return;
     showDialog({ kind: "create", parentId: null, shelfId: null });
     closeIfDrawer();
   }
 
   function handleSelectCustomShelf(shelfId: string) {
+    if (busy) return;
     if (isPrivateSpace && shelfSwitch && shelfSwitch.active !== "library") {
       shelfSwitch.onSelect("library");
     }
@@ -379,11 +383,13 @@ export function ShelfSidebar({
   }
 
   function handleCreateCustomShelf() {
+    if (busy) return;
     setCustomShelfDialog({ mode: "create" });
     closeIfDrawer();
   }
 
   function handleOpenSettings() {
+    if (busy) return;
     openSettings();
     closeIfDrawer();
   }
@@ -445,7 +451,6 @@ export function ShelfSidebar({
             type="button"
             className="shelf-sidebar-tree-btn"
             aria-current={selected ? "page" : undefined}
-            disabled={busy}
             title={node.name}
             onClick={() => handleSelectFolder(node.id)}
           >
@@ -512,7 +517,6 @@ export function ShelfSidebar({
                 type="button"
                 className="shelf-sidebar-all-btn"
                 aria-current={allBooksActive ? "page" : undefined}
-                disabled={busy}
                 title={t("shelfMain.sidebar.allBooks")}
                 onClick={handleSelectAllBooks}
               >
@@ -535,7 +539,6 @@ export function ShelfSidebar({
                 className="shelf-sidebar-action-btn"
                 data-sidebar-item=""
                 data-sidebar-action="new-folder"
-                disabled={busy}
                 onClick={handleCreateFolder}
               >
                 <span className="shelf-sidebar-action-icon" aria-hidden="true"><PlusIcon /></span>
@@ -585,7 +588,6 @@ export function ShelfSidebar({
                   type="button"
                   className="shelf-sidebar-section-add"
                   data-sidebar-action="new-shelf"
-                  disabled={busy}
                   aria-label={t("shelfMain.sidebar.newShelf")}
                   title={t("shelfMain.sidebar.newShelf")}
                   onClick={handleCreateCustomShelf}
@@ -639,7 +641,6 @@ export function ShelfSidebar({
                         type="button"
                         className="shelf-sidebar-custom-btn"
                         aria-current={selected ? "page" : undefined}
-                        disabled={busy}
                         title={shelf.name}
                         onClick={() => handleSelectCustomShelf(shelf.id)}
                       >
@@ -649,11 +650,11 @@ export function ShelfSidebar({
                       <button
                         type="button"
                         className="shelf-sidebar-edit-btn"
-                        disabled={busy}
                         aria-label={t("shelfMain.customShelf.edit")}
                         title={t("shelfMain.customShelf.edit")}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (busy) return;
                           setCustomShelfDialog({ mode: "edit", shelfId: shelf.id });
                           closeIfDrawer();
                         }}
@@ -700,9 +701,9 @@ export function ShelfSidebar({
                                 type="button"
                                 className="shelf-sidebar-tree-btn"
                                 aria-current={subSelected ? "page" : undefined}
-                                disabled={busy}
                                 title={sub.name}
                                 onClick={() => {
+                                  if (busy) return;
                                   customShelfSubfolders?.onSelectSubfolder?.(shelf.id, sub.id);
                                   closeIfDrawer();
                                 }}
@@ -724,9 +725,9 @@ export function ShelfSidebar({
                         className="shelf-sidebar-action-btn shelf-sidebar-custom-new-folder"
                         data-sidebar-item=""
                         data-sidebar-action={`new-custom-folder:${shelf.id}`}
-                        disabled={busy}
                         style={{ paddingLeft: "22px" }}
                         onClick={() => {
+                          if (busy) return;
                           customShelfSubfolders.onCreateSubfolder?.(shelf.id);
                           closeIfDrawer();
                         }}
@@ -745,7 +746,6 @@ export function ShelfSidebar({
                   className="shelf-sidebar-action-btn"
                   data-sidebar-item=""
                   data-sidebar-action="new-shelf-empty"
-                  disabled={busy}
                   onClick={handleCreateCustomShelf}
                 >
                   <span className="shelf-sidebar-action-icon" aria-hidden="true"><PlusIcon /></span>
@@ -809,14 +809,14 @@ export function ShelfSidebar({
                         type="button"
                         className="shelf-sidebar-space-btn"
                         aria-current={active ? "page" : undefined}
-                        disabled={busy}
                         title={tip}
                         onClick={() => {
+                          if (busy) return;
                           if (shelfSwitch.active !== kind) {
                             shelfSwitch.onSelect(kind);
                           } else {
                             if (grouping.active) grouping.back();
-                            if (scope.type !== "root") setScope({ type: "root" });
+                            if (grouping.active || scope.type !== "root") setScope({ type: "root" });
                           }
                           closeIfDrawer();
                         }}
@@ -830,11 +830,11 @@ export function ShelfSidebar({
                         <button
                           type="button"
                           className="shelf-sidebar-lock-btn"
-                          disabled={busy}
                           title={t("shelfMain.space.lock.tip")}
                           aria-label={t("shelfMain.space.lock")}
                           onClick={(event) => {
                             event.stopPropagation();
+                            if (busy) return;
                             shelfSwitch.onLock();
                             closeIfDrawer();
                           }}
@@ -858,7 +858,6 @@ export function ShelfSidebar({
                         className="shelf-sidebar-action-btn"
                         data-sidebar-item=""
                         data-sidebar-action="new-private-folder"
-                        disabled={busy}
                         onClick={handleCreateFolder}
                       >
                         <span className="shelf-sidebar-action-icon" aria-hidden="true"><PlusIcon /></span>
@@ -880,7 +879,6 @@ export function ShelfSidebar({
             data-sidebar-action="settings"
             aria-label={t("shelfSettings.title")}
             aria-haspopup="dialog"
-            disabled={busy}
             title={t("shelfMain.sidebar.settings")}
             onClick={handleOpenSettings}
           >

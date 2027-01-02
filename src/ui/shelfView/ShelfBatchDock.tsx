@@ -26,8 +26,8 @@ export function ShelfBatchDock({ shelf, selection, showDialog, cloudTransferRunn
   const { onExportBooks, onExportArchive, onUpdateBookTags, onUpdateBookReadingStatus, cloudUpload, lanTransferActive } = shelf;
   const send = getRuntimeCapabilities().supportsLanTransfer && shelf.onOpenLanTransfer;
   const count = selectedIds.size + selectedEmptyFolderIds.size;
-  const busy = shelf.busy || batchDissolvingFolders;
-  const disabled = !selectedIds.size || busy;
+  const transientBusy = Boolean(shelf.busy);
+  const disabled = !selectedIds.size || batchDissolvingFolders;
   const exportDisabled = disabled || shelf.saveFileActive || lanTransferActive;
   const dock = useRef<HTMLDivElement>(null);
   const fitKey = [t("shelfMain.dock.hint"), count, selectedIds.size > 0, selectedEmptyFolderIds.size > 0,
@@ -38,9 +38,10 @@ export function ShelfBatchDock({ shelf, selection, showDialog, cloudTransferRunn
   const targets = () => shelf.entries.filter(e => selectedIds.has(e.id));
   const hashes = () => targets().map(e => e.contentHash ?? e.id);
   async function favorite(value: boolean) {
+    if (transientBusy) return;
     if (await applyFavorite(targets(), value)) exitSelection();
   }
-  return <div ref={dock} className={`shelf-floating-batch-dock${dockClosing ? " is-closing" : ""}`} role="toolbar" aria-label={t("shelfMain.dock")}>
+  return <div ref={dock} className={`shelf-floating-batch-dock${dockClosing ? " is-closing" : ""}${transientBusy ? " is-busy" : ""}`} role="toolbar" aria-label={t("shelfMain.dock")}>
     <div className="shelf-floating-batch-info">
       <span className="shelf-floating-batch-badge">{count}</span>
       <span>{count ? selectionSummaryText : t("shelfMain.dock.hint")}</span>
@@ -53,44 +54,44 @@ export function ShelfBatchDock({ shelf, selection, showDialog, cloudTransferRunn
         <StarIcon /><span>{t("shelfMain.dock.unfavorite")}</span>
       </button>
       <button className="shelf-batch-action-btn" type="button" disabled={disabled} title={t("shelfMain.dock.move")}
-        onClick={() => showDialog({ kind: "move", ids: targets().map(e => e.id) })}>
+        onClick={() => { if (!transientBusy) showDialog({ kind: "move", ids: targets().map(e => e.id) }); }}>
         <FolderIcon /><span>{t("shelfMain.dock.move")}</span>
       </button>
       {onUpdateBookTags && <button className="shelf-batch-action-btn" type="button" disabled={disabled} title={t("shelf.tags.manage")}
-        onClick={() => showDialog({ kind: "tags", ids: [...selectedIds] })}>
+        onClick={() => { if (!transientBusy) showDialog({ kind: "tags", ids: [...selectedIds] }); }}>
         <TagIcon /><span>{t("shelfMenu.filter.tag")}</span>
       </button>}
       {onUpdateBookReadingStatus && <button className="shelf-batch-action-btn" type="button" disabled={disabled} title={t("shelfMain.dock.status.tip")}
-        onClick={() => showDialog({ kind: "status", ids: [...selectedIds] })}>
+        onClick={() => { if (!transientBusy) showDialog({ kind: "status", ids: [...selectedIds] }); }}>
         <ReadingStatusIcon /><span>{t("shelfMain.dock.status")}</span>
       </button>}
       {addToShelf && <button className="shelf-batch-action-btn" type="button" disabled={disabled} title={t("shelfMain.dock.shelf.tip")}
-        onClick={() => addToShelf(hashes())}><ShelfIcon /><span>{t("shelfMain.dock.shelf")}</span></button>}
+        onClick={() => { if (!transientBusy) addToShelf(hashes()); }}><ShelfIcon /><span>{t("shelfMain.dock.shelf")}</span></button>}
       {(onExportArchive || onExportBooks || cloudUpload || send) && <span className="shelf-batch-divider" aria-hidden="true" />}
       {onExportArchive && <button className="shelf-batch-action-btn" type="button" disabled={exportDisabled}
-        onClick={() => onExportArchive(targets())} title={t("shelfMain.dock.export.tip")}>
+        onClick={() => { if (!transientBusy) onExportArchive(targets()); }} title={t("shelfMain.dock.export.tip")}>
         <ExportIcon /><span>{t("shelfMain.dock.export")}</span>
       </button>}
       {onExportBooks && <button className="shelf-batch-action-btn" type="button" disabled={exportDisabled}
-        onClick={() => onExportBooks(targets())} title={t("bookExport.action.tip")}>
+        onClick={() => { if (!transientBusy) onExportBooks(targets()); }} title={t("bookExport.action.tip")}>
         <ExportIcon /><span>{t("bookExport.action")}</span>
       </button>}
       {send && <button className="shelf-batch-action-btn" type="button" title={t("shelfMain.dock.send.tip")}
-        disabled={!lanTransferActive && (disabled || shelf.importActive || shelf.saveFileActive)} onClick={() => send(targets())}>
+        disabled={!lanTransferActive && (disabled || shelf.importActive || shelf.saveFileActive)} onClick={() => { if (!transientBusy) send(targets()); }}>
         <LanTransferIcon /><span>{t("shelfMain.dock.send")}</span>
       </button>}
       {cloudUpload && <button className="shelf-batch-action-btn" type="button" disabled={disabled || cloudTransferRunning}
-        onClick={() => requestCloudBookUpload(hashes())} title={t("cloudSync.upload.dock.tip")}>
+        onClick={() => { if (!transientBusy) requestCloudBookUpload(hashes()); }} title={t("cloudSync.upload.dock.tip")}>
         <CloudUploadIcon /><span>{t("cloudSync.upload.dock")}</span>
       </button>}
       <span className="shelf-batch-divider" aria-hidden="true" />
-      <button className="shelf-batch-action-btn danger" type="button" disabled={!count || busy || shelf.importActive || cloudTransferRunning}
-        onClick={() => showDialog({ kind: "delete", ids: targets().map(e => e.id), folderIds: [...selectedEmptyFolderIds] })}
+      <button className="shelf-batch-action-btn danger" type="button" disabled={!count || batchDissolvingFolders || shelf.importActive || cloudTransferRunning}
+        onClick={() => { if (!transientBusy) showDialog({ kind: "delete", ids: targets().map(e => e.id), folderIds: [...selectedEmptyFolderIds] }); }}
         title={selectedEmptyFolderIds.size ? selectedIds.size ? t("shelfMain.dock.deleteMixed.tip")
           : t("shelfMain.dock.deleteEmptyFolders.tip") : t("shelfMain.dock.delete.tip")}>
         <TrashIcon /><span>{t("shelfMain.dock.delete")}</span>
       </button>
-      <button className="shelf-batch-action-btn cancel" type="button" onClick={exitSelection} title={t("shelfMain.dock.exit.tip")}>
+      <button className="shelf-batch-action-btn cancel" type="button" onClick={() => { if (!transientBusy) exitSelection(); }} title={t("shelfMain.dock.exit.tip")}>
         <CloseIcon /><span>{t("shelfMain.dock.exit")}</span>
       </button>
     </div>

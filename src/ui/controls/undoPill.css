@@ -42,10 +42,15 @@
   transition: background-color var(--ui-control-quick) var(--ui-ease);
 }
 
-.ui-undo-pill-button:hover,
 .ui-undo-pill-button:focus-visible {
   background: color-mix(in srgb, var(--panel-bg) 18%, transparent);
   outline: none;
+}
+
+@media (hover: hover) {
+  .ui-undo-pill-button:hover {
+    background: color-mix(in srgb, var(--panel-bg) 18%, transparent);
+  }
 }
 
 .ui-undo-pill-drain {

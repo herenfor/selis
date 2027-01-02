@@ -271,5 +271,5 @@ export function useShelfActionMenu({ shelf, data, custom, shelfViewRef, coarsePo
       onAction={runMenuAction} onDismiss={dismissMenu} />,
     getShelfMenuPortalHost(shelfViewRef.current),
   );
-  return { open: menu !== null, openMenuKey, requestMenu, portal };
+  return { open: menu !== null, openMenuKey, requestMenu, closeMenu, portal };
 }

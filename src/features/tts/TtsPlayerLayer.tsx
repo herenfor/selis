@@ -255,25 +255,15 @@ export function TtsPlayerLayer({
         </button>
 
         <div className="tts-bar-right">
-          {tts.errorCode ? (
-            <button
-              type="button"
-              className="tts-pill-btn is-accent"
-              onClick={() => setSettingsOpen(true)}
-            >
-              {t("tts.action.openSettings")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="tts-pill-btn"
-              title={t("tts.action.rate", { rate: rateText })}
-              aria-label={t("tts.action.rate", { rate: rateText })}
-              onClick={tts.cycleRate}
-            >
-              {rateText}×
-            </button>
-          )}
+          <button
+            type="button"
+            className={`tts-pill-btn${tts.errorCode ? " is-accent" : ""}`}
+            title={tts.errorCode ? undefined : t("tts.action.rate", { rate: rateText })}
+            aria-label={tts.errorCode ? t("tts.action.openSettings") : t("tts.action.rate", { rate: rateText })}
+            onClick={tts.errorCode ? () => setSettingsOpen(true) : tts.cycleRate}
+          >
+            {tts.errorCode ? t("tts.action.openSettings") : `${rateText}×`}
+          </button>
           <button
             type="button"
             className={`ui-quiet-btn tts-icon-btn${settingsOpen ? " is-active" : ""}`}

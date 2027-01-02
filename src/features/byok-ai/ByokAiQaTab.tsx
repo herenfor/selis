@@ -335,15 +335,17 @@ export function ByokAiQaTab({
           disabled={qaBusy}
           onChange={(event) => setQuestion(event.target.value)}
         />
-        {qaBusy ? (
-          <button type="button" className="byok-ai-btn" onClick={stopQa}>
-            {t("byokAi.qa.cancel")}
-          </button>
-        ) : (
-          <button type="submit" className="byok-ai-btn is-primary" disabled={!question.trim()}>
-            {t("byokAi.qa.send")}
-          </button>
-        )}
+        <button
+          type={qaBusy ? "button" : "submit"}
+          className={qaBusy ? "byok-ai-btn" : "byok-ai-btn is-primary"}
+          disabled={!qaBusy && !question.trim()}
+          onClick={qaBusy ? (event) => {
+            event.preventDefault();
+            stopQa();
+          } : undefined}
+        >
+          {qaBusy ? t("byokAi.qa.cancel") : t("byokAi.qa.send")}
+        </button>
       </form>
     </section>
   );

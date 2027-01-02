@@ -1259,4 +1259,88 @@ describe("WhisperFooter Tier 0 拖拽合批与 Tier 1 Store 订阅交互", () =>
       await dom.dispose();
     }
   });
+
+  it("P1-5: keeps footer return/forward chips steady across scrubber drag and locks desktop progress text centered without bounce", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./whisperFooter.css", import.meta.url), "utf8");
+    const chipKeyframes = css.match(/@keyframes whisper-island-chip-in\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(chipKeyframes).toContain("opacity: 0;");
+    expect(chipKeyframes).not.toContain("scale(");
+    expect(css).toMatch(/\.whisper-island-nav-btn\s*\{[^}]*overflow:\s*hidden;[^}]*opacity\s+\d+ms/s);
+    expect(css).toMatch(
+      /\.whisper-footer:has\(\.whisper-scrubber-track\.is-dragging\)\s+\.whisper-island-nav-btn\s*\{[^}]*animation:\s*none;/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(0,\s*1fr\);/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line:has\(\.whisper-island-nav-btn\)\s*\{[^}]*grid-template-columns:\s*minmax\(84px,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(84px,\s*1fr\);/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line:has\(\.whisper-experimental-badge\):has\(\.whisper-island-nav-btn\)\s*\{[^}]*grid-template-columns:\s*minmax\(72px,\s*1fr\)\s+auto\s+minmax\(0,\s*auto\)\s+minmax\(72px,\s*1fr\);/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line\s*>\s*\.whisper-calm-text\s*\{[^}]*grid-column:\s*2;[^}]*justify-self:\s*center;/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line\s*>\s*\.whisper-island-nav-btn\.is-back\s*\{[^}]*grid-column:\s*1;[^}]*justify-self:\s*start;/s,
+    );
+    expect(css).toMatch(
+      /\.whisper-footer:not\(\.is-mobile\)\.is-hovered\s+\.whisper-meta-line\s*>\s*\.whisper-island-nav-btn\.is-forward\s*\{[^}]*grid-column:\s*-2 \/ -1;[^}]*justify-self:\s*end;/s,
+    );
+
+    const dom = createReactDomHarness({ animationFrames: 16 });
+    const onReturnBack = vi.fn();
+    const onReturnForward = vi.fn();
+    const onCommitSeek = vi.fn();
+    const desktopProps: WhisperFooterProps = {
+      currentPage: 5,
+      pageCount: 20,
+      readingMode: "paginated",
+      chapterIndex: 2,
+      totalChapters: 12,
+      bookProgressPct: 28,
+      returnBackLabel: "第一章",
+      onReturnBack,
+      onCommitSeek,
+    };
+    try {
+      await dom.render(createElement(WhisperFooter, desktopProps));
+      const footer = dom.container.querySelector("footer.whisper-footer") as HTMLElement;
+      const track = dom.container.querySelector(".whisper-scrubber-track") as HTMLDivElement;
+      const progressBtn = dom.container.querySelector(".whisper-calm-text") as HTMLButtonElement;
+      dom.rect(footer, { left: 100, top: 680, width: 560, height: 60 });
+      dom.rect(track, { left: 120, top: 700, width: 520, height: 4 });
+
+      // Hover to expand and verify the return chip mounts.
+      await dom.dispatch(footer, makeMouseCrossingEvent(dom.window, "mouseover", dom.window.document.body));
+      const backBtn = dom.container.querySelector<HTMLButtonElement>(".whisper-island-nav-btn.is-back")!;
+      expect(backBtn).not.toBeNull();
+
+      // Scrubbing the progress track keeps the exact same return chip node mounted (zero unmount/remount bounce).
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerdown", { button: 0, pointerId: 4, clientX: 220, clientY: 702 }));
+      expect(track.classList.contains("is-dragging")).toBe(true);
+      expect(dom.container.querySelector(".whisper-island-nav-btn.is-back")).toBe(backBtn);
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointermove", { pointerId: 4, clientX: 380, clientY: 702 }));
+      expect(dom.container.querySelector(".whisper-island-nav-btn.is-back")).toBe(backBtn);
+
+      await dom.dispatch(track, makePointerEvent(dom.window, "pointerup", { button: 0, pointerId: 4, clientX: 380, clientY: 702 }));
+      expect(track.classList.contains("is-dragging")).toBe(false);
+      expect(dom.container.querySelector(".whisper-island-nav-btn.is-back")).toBe(backBtn);
+      expect(dom.container.querySelector(".whisper-calm-text")).toBe(progressBtn);
+
+      // Consecutive forward/back state updates preserve the progress button node steadily.
+      await dom.render(createElement(WhisperFooter, {
+        ...desktopProps,
+        returnForwardLabel: "第九章 超长标题用于验证栅格隔离",
+        onReturnForward,
+      }));
+      expect(dom.container.querySelector(".whisper-island-nav-btn.is-back")).toBe(backBtn);
+      expect(dom.container.querySelector(".whisper-island-nav-btn.is-forward")).not.toBeNull();
+      expect(dom.container.querySelector(".whisper-calm-text")).toBe(progressBtn);
+    } finally {
+      await dom.dispose();
+    }
+  });
 });

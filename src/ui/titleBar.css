@@ -179,7 +179,9 @@
   color: var(--fg);
   opacity: 0.7;
 }
-.titlebar-reader-tab:hover { opacity: 0.9; background: color-mix(in srgb, var(--btn-tint) 45%, transparent); }
+@media (hover: hover) {
+  .titlebar-reader-tab:hover { opacity: 0.9; background: color-mix(in srgb, var(--btn-tint) 45%, transparent); }
+}
 .titlebar-reader-tab.is-active {
   min-width: 128px;
   opacity: 1;
@@ -231,9 +233,11 @@
   opacity: 0;
 }
 .titlebar-reader-tab.is-active .titlebar-reader-tab-close,
-.titlebar-reader-tab:hover .titlebar-reader-tab-close,
 .titlebar-reader-tab-close:focus-visible { opacity: 0.75; }
-.titlebar-reader-tab-close:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+@media (hover: hover) {
+  .titlebar-reader-tab:hover .titlebar-reader-tab-close { opacity: 0.75; }
+  .titlebar-reader-tab-close:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 12%, transparent); }
+}
 
 /* 桌面阅读顶栏左侧无底衬导航图标组（与右侧操作按钮完全统一语言） */
 .titlebar-nav-group {
@@ -281,9 +285,11 @@
   line-height: 1;
 }
 
-.titlebar-back-btn:not(.is-icon-only):hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--btn-tint-hover) 80%, transparent);
+@media (hover: hover) {
+  .titlebar-back-btn:not(.is-icon-only):hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--btn-tint-hover) 80%, transparent);
+  }
 }
 
 .titlebar-back-btn:not(.is-icon-only):active {
@@ -402,9 +408,11 @@
   transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease;
 }
 
-.titlebar-action-btn:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--btn-tint-hover) 80%, transparent);
+@media (hover: hover) {
+  .titlebar-action-btn:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--btn-tint-hover) 80%, transparent);
+  }
 }
 
 .titlebar-action-btn:active {
@@ -488,14 +496,16 @@
   pointer-events: none;
 }
 
-.titlebar-btn:hover {
-  opacity: 1;
-}
+@media (hover: hover) {
+  .titlebar-btn:hover {
+    opacity: 1;
+  }
 
-/* 最小化 / 最大化 hover */
-.titlebar-minimize:hover,
-.titlebar-maximize:hover {
-  background: var(--btn-tint-hover, rgba(128, 128, 128, 0.16));
+  /* 最小化 / 最大化 hover */
+  .titlebar-minimize:hover,
+  .titlebar-maximize:hover {
+    background: var(--btn-tint-hover, rgba(128, 128, 128, 0.16));
+  }
 }
 
 .titlebar-minimize:active,
@@ -504,10 +514,12 @@
 }
 
 /* 关闭按钮 hover：经典 Windows Fluent 柔和暗红 */
-.titlebar-close:hover {
-  background: #c42b1c !important;
-  color: #ffffff !important;
-  opacity: 1 !important;
+@media (hover: hover) {
+  .titlebar-close:hover {
+    background: #c42b1c !important;
+    color: #ffffff !important;
+    opacity: 1 !important;
+  }
 }
 
 .titlebar-close:active {

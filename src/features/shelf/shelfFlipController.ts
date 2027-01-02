@@ -15,6 +15,74 @@ export const SHELF_FLIP_DURATION_MS = 220;
 export const SHELF_FLIP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 export const SHELF_LEVEL_DURATION_MS = 200;
 
+export type ShelfLevelNavigationIntent = "auto" | "drill" | "lateral";
+export type ShelfLevelTransitionKind = "none" | "forward" | "back" | "lateral";
+
+export interface ShelfLevelDescriptor {
+  readonly levelKey: string;
+  readonly spaceKey: string;
+  readonly customShelfId: string;
+  readonly scopeType: "root" | "all" | "folder" | "favorites";
+  readonly folderPathIds: readonly string[];
+  readonly groupBy: string;
+  readonly activeGroupKey: string;
+}
+
+function isStrictPathPrefix(prefix: readonly string[], full: readonly string[]): boolean {
+  if (prefix.length >= full.length) return false;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (prefix[i] !== full[i]) return false;
+  }
+  return true;
+}
+
+function samePath(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * 严格区分纵向钻入/钻出（网格内点击文件夹/分组卡、面包屑返回上级）与横向切换
+ * （侧栏直跳、兄弟/跨支目录切换、自定义书架切换、分组方式切换、空间切换）。
+ * 仅 `"forward"` / `"back"` 播放层级入场过渡；`"lateral"` 必须原地无闪烁刷新。
+ */
+export function classifyShelfLevelTransition(
+  prev: ShelfLevelDescriptor,
+  next: ShelfLevelDescriptor,
+  intent: ShelfLevelNavigationIntent = "auto",
+): ShelfLevelTransitionKind {
+  if (prev.levelKey === next.levelKey) return "none";
+  if (intent === "lateral") return "lateral";
+  if (prev.spaceKey !== next.spaceKey) return "lateral";
+  if (prev.customShelfId !== next.customShelfId) return "lateral";
+  if (prev.groupBy !== next.groupBy) return "lateral";
+  if (
+    prev.scopeType === "all" ||
+    next.scopeType === "all" ||
+    prev.scopeType === "favorites" ||
+    next.scopeType === "favorites"
+  ) {
+    return "lateral";
+  }
+  if (samePath(prev.folderPathIds, next.folderPathIds)) {
+    if (!prev.activeGroupKey && next.activeGroupKey) return "forward";
+    if (prev.activeGroupKey && !next.activeGroupKey) return "back";
+    return "lateral";
+  }
+  if (!prev.activeGroupKey && !next.activeGroupKey) {
+    if (isStrictPathPrefix(prev.folderPathIds, next.folderPathIds)) return "forward";
+    if (isStrictPathPrefix(next.folderPathIds, prev.folderPathIds)) return "back";
+    return "lateral";
+  }
+  if (prev.activeGroupKey && !next.activeGroupKey && isStrictPathPrefix(next.folderPathIds, prev.folderPathIds)) {
+    return "back";
+  }
+  return "lateral";
+}
+
 export interface CardRectSnapshot {
   readonly left: number;
   readonly top: number;
