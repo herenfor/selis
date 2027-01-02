@@ -262,4 +262,64 @@ describe("SelectionExplainPopover", () => {
     expect(css).toContain("max-height: var(--explain-max-height,");
     expect(css).toContain("transition: transform var(--ui-control) var(--ui-ease);");
   });
+
+  it("reuses a single follow-up button DOM instance across idle -> streaming cancel -> idle", async () => {
+    let activeSignal: AbortSignal | undefined;
+    runStream.mockImplementationOnce(async (options: { signal?: AbortSignal }) => {
+      activeSignal = options.signal;
+      return await new Promise((resolve) => {
+        options.signal?.addEventListener("abort", () => {
+          resolve({ text: "", reasoning: "", cancelled: true });
+        }, { once: true });
+      });
+    });
+
+    const dom = createReactDomHarness();
+    harnesses.push(dom);
+    await dom.render(createElement(SelectionExplainPopover, {
+      selectedText: "神秘老人",
+      spineIndex: 0,
+      book: makeBook("老人站在路口。"),
+      bookHash: "explain-single-button",
+      config: readyConfig,
+      onClose: vi.fn(),
+    }));
+
+    const form = dom.container.querySelector<HTMLFormElement>(".byok-explain-followup")!;
+    const input = form.querySelector<HTMLInputElement>("input")!;
+    const initialButton = form.querySelector<HTMLButtonElement>("button")!;
+    expect(initialButton.type).toBe("submit");
+    expect(initialButton.disabled).toBe(true);
+    expect(initialButton.textContent).toBe("发送");
+
+    await dom.run(() => {
+      input.value = "这段典故出自哪里？";
+      Simulate.change(input);
+    });
+    expect(initialButton.disabled).toBe(false);
+
+    await dom.run(() => { Simulate.submit(form); });
+    await dom.run(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const streamingButton = form.querySelector<HTMLButtonElement>("button")!;
+    expect(streamingButton).toBe(initialButton);
+    expect(streamingButton.type).toBe("button");
+    expect(streamingButton.disabled).toBe(false);
+    expect(streamingButton.textContent).toBe("停止");
+    expect(activeSignal?.aborted).toBe(false);
+
+    await dom.click(streamingButton);
+    await dom.run(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const afterCancelButton = form.querySelector<HTMLButtonElement>("button")!;
+    expect(afterCancelButton).toBe(initialButton);
+    expect(activeSignal?.aborted).toBe(true);
+    expect(afterCancelButton.type).toBe("submit");
+    expect(afterCancelButton.textContent).toBe("发送");
+    expect(runStream).toHaveBeenCalledTimes(1);
+  });
 });

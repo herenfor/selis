@@ -26,10 +26,16 @@
   transition: background-color var(--ui-control-quick) var(--ui-ease), color var(--ui-control-quick) var(--ui-ease);
 }
 
-.ui-info-tip-btn:hover,
 .ui-info-tip-btn[aria-expanded="true"] {
   background: var(--btn-tint-hover);
   color: var(--accent);
+}
+
+@media (hover: hover) {
+  .ui-info-tip-btn:hover {
+    background: var(--btn-tint-hover);
+    color: var(--accent);
+  }
 }
 
 .ui-info-tip-btn:focus-visible {

@@ -79,6 +79,84 @@ function withoutComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
+const HOVER_ISOLATED_STYLESHEETS = [
+  "../styles.css",
+  "../ui/controls/controls.css",
+  "../ui/controls/quietButton.css",
+  "../ui/controls/infoTip.css",
+  "../ui/controls/undoPill.css",
+  "../ui/titleBar.css",
+  "../ui/shelfView/shelfCardsAndTable.css",
+  "../ui/shelfView/shelfResumeStage.css",
+  "../ui/styles/readerPanels.css",
+  "../ui/styles/readerSearch.css",
+  "../features/byok-ai/byokAi.css",
+  "../features/tts/tts.css",
+  "../features/book-review/bookReview.css",
+] as const;
+
+const TRANSITION_ALL_RE = /transition(?:-property)?\s*:\s*[^;{}]*(?<![\w-])all(?![\w-])/gi;
+
+/**
+ * Walks a stylesheet block-by-block (respecting strings and arbitrarily nested
+ * @media / @supports / rule blocks) and returns any selector containing `:hover`
+ * that is not enclosed in an `@media (...hover: hover...)` query.
+ */
+function findBareHoverSelectors(css: string): string[] {
+  const clean = withoutComments(css);
+  const stack: Array<{ isHoverMedia: boolean }> = [];
+  const offenders: string[] = [];
+  let prelude = "";
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i]!;
+    if (quote) {
+      if (ch === "\\" && i + 1 < clean.length) {
+        prelude += ch + clean[i + 1]!;
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      prelude += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      prelude += ch;
+      continue;
+    }
+    if (ch === "{") {
+      const header = prelude.trim().replace(/\s+/g, " ");
+      if (header.startsWith("@")) {
+        const isHoverMedia =
+          /^@media\b/i.test(header) &&
+          /\(\s*hover\s*:\s*hover\s*\)/i.test(header) &&
+          !/\bnot\s*\(\s*hover\s*:\s*hover\s*\)/i.test(header);
+        stack.push({ isHoverMedia });
+      } else {
+        if (/:hover\b/i.test(header) && !stack.some((frame) => frame.isHoverMedia)) {
+          offenders.push(header);
+        }
+        stack.push({ isHoverMedia: false });
+      }
+      prelude = "";
+      continue;
+    }
+    if (ch === "}") {
+      stack.pop();
+      prelude = "";
+      continue;
+    }
+    if (ch === ";") {
+      prelude = "";
+      continue;
+    }
+    prelude += ch;
+  }
+  return offenders;
+}
+
 function radiusLiterals(css: string): string[] {
   const found: string[] = [];
   for (const match of css.matchAll(/border(?:-[a-z]+)*-radius\s*:\s*([^;}]+)/g)) {
@@ -226,5 +304,70 @@ describe("design tokens", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("forbids transition: all in app UI stylesheets and chapterStyles.ts", () => {
+    const offenders: string[] = [];
+    for (const [path, css] of Object.entries(styles)) {
+      const clean = withoutComments(css);
+      for (const match of clean.matchAll(TRANSITION_ALL_RE)) {
+        offenders.push(`${path}: ${match[0].trim()}`);
+      }
+    }
+    const chapterStylesPath = "../features/chapter-pipeline/chapterStyles.ts";
+    const chapterStyles = sources[chapterStylesPath];
+    expect(chapterStyles, chapterStylesPath).toBeDefined();
+    for (const match of withoutComments(chapterStyles!).matchAll(TRANSITION_ALL_RE)) {
+      offenders.push(`${chapterStylesPath}: ${match[0].trim()}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("isolates :hover inside @media (hover: hover) across touch-isolated stylesheets and aligns .font-settings-row", () => {
+    // Self-check nested @media and string edge cases in the CSS block scanner.
+    expect(findBareHoverSelectors(`
+      .bare:hover { color: red; }
+      .split:hover, .split:focus-visible { color: blue; }
+      @media (hover: hover) {
+        .ok:hover { color: green; }
+        @media (prefers-reduced-motion: reduce) { .nested-ok:hover { transform: none; } }
+      }
+      @media (prefers-reduced-motion: reduce) and (hover: hover) { .combined-ok:hover { transform: none; } }
+      @media not (hover: hover) { .negated:hover { color: orange; } }
+      .url-str { background-image: url("data:image/svg+xml,{:hover}"); }
+    `)).toEqual([
+      ".bare:hover",
+      ".split:hover, .split:focus-visible",
+      ".negated:hover",
+    ]);
+
+    const offenders: string[] = [];
+    for (const path of HOVER_ISOLATED_STYLESHEETS) {
+      const css = styles[path];
+      expect(css, `missing ${path}`).toBeDefined();
+      for (const selector of findBareHoverSelectors(css!)) {
+        offenders.push(`${path}: ${selector}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+
+    const panelsCss = withoutComments(styles["../ui/styles/readerPanels.css"]);
+    const fontRowBase = panelsCss.match(/\.font-settings-row\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(fontRowBase).toContain("var(--ui-highlight-radius)");
+    expect(panelsCss).toMatch(/@media\s*\(\s*hover\s*:\s*hover\s*\)\s*\{\s*\.font-settings-row:hover\s*\{[^}]*var\(--ui-highlight-hover\)/);
+  });
+
+  it("keeps .shelf-view.busy non-dimming, hoists tap-highlight to base .app, and gives .ui-btn immediate 0ms active feedback", () => {
+    const appCss = withoutComments(styles["../styles.css"]);
+    const busyBody = appCss.match(/\.shelf-view\.busy\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(busyBody).toContain("pointer-events: none");
+    expect(busyBody).not.toContain("opacity");
+
+    const baseAppBlocks = [...appCss.matchAll(/(?:^|[}\s])\.app\s*\{([^}]+)\}/g)].map((m) => m[1]!).join("\n");
+    expect(baseAppBlocks).toContain("-webkit-tap-highlight-color: transparent");
+
+    const controlsCss = withoutComments(styles["../ui/controls/controls.css"]);
+    const activeBody = controlsCss.match(/\.ui-btn:active:not\(:disabled\)\s*\{([^}]+)\}/)?.[1] ?? "";
+    expect(activeBody).toMatch(/transition-duration\s*:\s*0(?:m?s)?\b/);
   });
 });

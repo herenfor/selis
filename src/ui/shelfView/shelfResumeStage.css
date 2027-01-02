@@ -1054,20 +1054,34 @@
 .shelf-resume-toggle-btn .shelf-svg-icon { width: 14px; height: 14px; }
 
 :root[data-motion="reduced"] :is(
-  .shelf-resume-recent-thumb:hover:not(:disabled),
   .shelf-resume-recent-thumb:active:not(:disabled),
-  .shelf-resume-recent-card:hover:not(:disabled),
   .shelf-resume-recent-card:active:not(:disabled)
 ) {
   transform: none;
 }
 
+@media (hover: hover) {
+  :root[data-motion="reduced"] :is(
+    .shelf-resume-recent-thumb:hover:not(:disabled),
+    .shelf-resume-recent-card:hover:not(:disabled)
+  ) {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :is(
-    .shelf-resume-recent-thumb:hover:not(:disabled),
     .shelf-resume-recent-thumb:active:not(:disabled),
-    .shelf-resume-recent-card:hover:not(:disabled),
     .shelf-resume-recent-card:active:not(:disabled)
+  ) {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) {
+  :is(
+    .shelf-resume-recent-thumb:hover:not(:disabled),
+    .shelf-resume-recent-card:hover:not(:disabled)
   ) {
     transform: none;
   }

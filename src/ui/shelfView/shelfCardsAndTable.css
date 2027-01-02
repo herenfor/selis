@@ -325,12 +325,24 @@
   border-color: color-mix(in srgb, var(--accent) 32%, var(--shelf-card-border));
 }
 
-:root[data-motion="reduced"] .shelf-card:is(:hover, :has(> .shelf-card-primary:focus-visible)) :is(.shelf-cover-box, .shelf-folder-cover-box) {
+:root[data-motion="reduced"] .shelf-card:has(> .shelf-card-primary:focus-visible) :is(.shelf-cover-box, .shelf-folder-cover-box) {
   transform: none;
 }
 
+@media (hover: hover) {
+  :root[data-motion="reduced"] .shelf-card:hover :is(.shelf-cover-box, .shelf-folder-cover-box) {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .shelf-card:is(:hover, :has(> .shelf-card-primary:focus-visible)) :is(.shelf-cover-box, .shelf-folder-cover-box) {
+  .shelf-card:has(> .shelf-card-primary:focus-visible) :is(.shelf-cover-box, .shelf-folder-cover-box) {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) {
+  .shelf-card:hover :is(.shelf-cover-box, .shelf-folder-cover-box) {
     transform: none;
   }
 }
@@ -913,8 +925,10 @@
   animation: shelf-toast-pop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-:root[data-motion="reduced"] .shelf-az-letter:hover:not(.disabled) {
-  transform: none;
+@media (hover: hover) {
+  :root[data-motion="reduced"] .shelf-az-letter:hover:not(.disabled) {
+    transform: none;
+  }
 }
 
 :root[data-motion="reduced"] .shelf-az-toast {
@@ -922,12 +936,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shelf-az-letter:hover:not(.disabled) {
-    transform: none;
-  }
-
   .shelf-az-toast {
     animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) {
+  .shelf-az-letter:hover:not(.disabled) {
+    transform: none;
   }
 }
 

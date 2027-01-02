@@ -481,13 +481,15 @@ ${VIEWER_TAG}#${VIEWER_ID}::-webkit-scrollbar {
   border: 1px solid rgba(128, 128, 128, 0.25) !important;
   border-radius: 20px !important;
   cursor: pointer !important;
-  transition: all 0.2s ease !important;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease, opacity 0.2s ease !important;
   outline: none !important;
 }
-.reader-chapter-end .chapter-end-next-btn:hover {
-  background: rgba(128, 128, 128, 0.22) !important;
-  border-color: rgba(128, 128, 128, 0.45) !important;
-  transform: translateY(-1px) !important;
+@media (hover: hover) {
+  .reader-chapter-end .chapter-end-next-btn:hover {
+    background: rgba(128, 128, 128, 0.22) !important;
+    border-color: rgba(128, 128, 128, 0.45) !important;
+    transform: translateY(-1px) !important;
+  }
 }
 .reader-chapter-end .chapter-end-next-btn:active {
   transform: translateY(0) !important;

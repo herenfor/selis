@@ -37,9 +37,11 @@
   justify-content: center;
   transition: background 120ms ease, color 120ms ease;
 }
-.search-index-stepper-btn:hover:not(:disabled) {
-  background: var(--btn-hover);
-  color: var(--fg);
+@media (hover: hover) {
+  .search-index-stepper-btn:hover:not(:disabled) {
+    background: var(--btn-hover);
+    color: var(--fg);
+  }
 }
 .search-index-stepper-btn:disabled {
   opacity: 0.35;
@@ -227,23 +229,28 @@
   font-size: var(--fs-caption);
   font-weight: 500;
   cursor: pointer;
-  transition: all 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .search-index-primary {
   border: 1px solid var(--accent);
   color: var(--accent-foreground);
   background: var(--accent);
 }
-.search-index-primary:hover:not(:disabled) {
-}
 .search-index-secondary {
   border: 1px solid var(--panel-border);
   color: var(--fg);
   background: var(--panel-bg);
 }
-.search-index-secondary:hover:not(:disabled) {
-  background: var(--btn-hover);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .search-index-secondary:hover:not(:disabled) {
+    background: var(--btn-hover);
+    transform: translateY(-1px);
+  }
 }
 .search-index-card-actions button:disabled {
   opacity: 0.5;
@@ -273,8 +280,10 @@
   font-size: var(--fs-caption);
   transition: background 140ms ease;
 }
-.search-index-cancel:hover:not(:disabled) {
-  background: var(--btn-hover);
+@media (hover: hover) {
+  .search-index-cancel:hover:not(:disabled) {
+    background: var(--btn-hover);
+  }
 }
 .search-index-cancel:disabled {
   opacity: 0.5;
@@ -334,7 +343,9 @@
   z-index: 1;
   cursor: pointer;
 }
-.search-clear:hover { color: var(--fg); background: var(--btn-tint-hover); }
+@media (hover: hover) {
+  .search-clear:hover { color: var(--fg); background: var(--btn-tint-hover); }
+}
 .search-status {
   flex: none;
   min-height: 18px;
@@ -387,9 +398,11 @@
   border-radius: var(--r-sm);
   cursor: pointer;
 }
-.search-result:hover:not(:disabled) {
-  background: var(--btn-tint-hover);
-  border-color: var(--panel-border);
+@media (hover: hover) {
+  .search-result:hover:not(:disabled) {
+    background: var(--btn-tint-hover);
+    border-color: var(--panel-border);
+  }
 }
 .search-result:disabled { opacity: 0.55; cursor: default; }
 .search-result-chapter {

@@ -157,8 +157,10 @@
   cursor: pointer;
 }
 
-.byok-ai-btn:hover:not(:disabled) {
-  background: var(--ui-control-hover, var(--btn-tint-hover));
+@media (hover: hover) {
+  .byok-ai-btn:hover:not(:disabled) {
+    background: var(--ui-control-hover, var(--btn-tint-hover));
+  }
 }
 
 .byok-ai-btn:disabled {
@@ -253,9 +255,11 @@
   transition: background-color var(--ui-control-quick) var(--ui-ease), color var(--ui-control-quick) var(--ui-ease);
 }
 
-.byok-ai-icon-btn:hover {
-  background: var(--ui-control-hover, var(--btn-tint-hover));
-  color: var(--fg);
+@media (hover: hover) {
+  .byok-ai-icon-btn:hover {
+    background: var(--ui-control-hover, var(--btn-tint-hover));
+    color: var(--fg);
+  }
 }
 
 .byok-ai-tabs {
@@ -493,8 +497,10 @@
   cursor: pointer;
 }
 
-.byok-ai-citation:hover {
-  background: var(--ui-control-hover, var(--btn-tint-hover));
+@media (hover: hover) {
+  .byok-ai-citation:hover {
+    background: var(--ui-control-hover, var(--btn-tint-hover));
+  }
 }
 
 .byok-ai-trace {

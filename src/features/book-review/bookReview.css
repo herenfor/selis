@@ -197,9 +197,11 @@
               color var(--ui-control-quick) var(--ui-ease);
 }
 
-.book-review-score-btn:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--ui-control-bg));
+@media (hover: hover) {
+  .book-review-score-btn:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--ui-control-bg));
+  }
 }
 
 .book-review-score-btn.is-filled {
@@ -303,8 +305,10 @@
   cursor: pointer;
 }
 
-.book-review-link-btn:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .book-review-link-btn:hover {
+    text-decoration: underline;
+  }
 }
 
 .book-review-link-btn.is-danger {
@@ -340,9 +344,11 @@
   cursor: pointer;
 }
 
-.book-review-chip:hover {
-  color: var(--fg);
-  border-color: var(--accent);
+@media (hover: hover) {
+  .book-review-chip:hover {
+    color: var(--fg);
+    border-color: var(--accent);
+  }
 }
 
 .book-review-chip.is-active {
@@ -531,9 +537,11 @@
   cursor: pointer;
 }
 
-.book-review-tag button:hover {
-  color: var(--fg);
-  background: var(--ui-control-hover);
+@media (hover: hover) {
+  .book-review-tag button:hover {
+    color: var(--fg);
+    background: var(--ui-control-hover);
+  }
 }
 
 .book-review-note-select {
@@ -977,10 +985,12 @@
   cursor: pointer;
 }
 
-.book-end-review-score:hover {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--ui-on-solid-accent);
+@media (hover: hover) {
+  .book-end-review-score:hover {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--ui-on-solid-accent);
+  }
 }
 
 .book-end-review-actions {
