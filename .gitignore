@@ -2,7 +2,6 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/target-core/
-src-tauri/target-ai/
 targettmp/
 src-tauri/gen/*
 !src-tauri/gen/android/
@@ -27,9 +26,7 @@ src-tauri/gen/android/**/build/
 .cache/
 .img-repro.png
 src-tauri/target2/
-src-tauri/target-core-linux/
 src-tauri/target-android-core/
-src-tauri/target-android-ai/
 
 # Private development records and local reproduction tools
 /docs

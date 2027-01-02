@@ -3,8 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 /**
  * A34 P2 (Windows): moving the book library's EPUB copies to another folder,
  * reconnecting an existing library, and finishing a change that was cut
- * short. Shapes follow Codex's frozen contract
- * (docs/tasks/active/library-location-native-contract.md); every check is
+ * short. Shapes match the native library-location IPC contract; every check is
  * redone natively at start, so a plan is only something to show.
  */
 

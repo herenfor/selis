@@ -14,10 +14,11 @@ Requires [Node.js](https://nodejs.org/), [pnpm](https://pnpm.io/), [Rust](https:
 
 ```bash
 pnpm install
-pnpm tauri:dev:core              # run desktop app in development mode
-pnpm test                        # run the test suite
-pnpm build:windows               # build Windows installer in PowerShell
-scripts/build-android.sh build   # build Android APK on Linux / WSL (requires Android SDK / NDK / JDK)
+pnpm tauri:dev:core                # run desktop app in development mode
+pnpm test:all                      # run the full test suite
+pnpm test <path/to/file.test.ts>   # run a targeted unit test file
+pnpm build:windows                 # build Windows installer in PowerShell
+scripts/build-android.sh build     # build Android APK on Linux / WSL (requires Android SDK / NDK / JDK)
 ```
 
 ### Linux Source Build & Packaging Candidates
@@ -68,10 +69,11 @@ SeLis 官方预编译发行包目前聚焦 **Windows (`x64`)** 与 **Android (`a
 
 ```bash
 pnpm install
-pnpm tauri:dev:core              # 以开发模式启动桌面版
-pnpm test                        # 运行测试套件
-pnpm build:windows               # PowerShell 构建 Windows 安装包
-scripts/build-android.sh build   # Linux / WSL 构建 Android APK（需配置 Android SDK / NDK / JDK）
+pnpm tauri:dev:core                # 以开发模式启动桌面版
+pnpm test:all                      # 运行全量测试套件
+pnpm test <path/to/file.test.ts>   # 运行定向单测文件
+pnpm build:windows                 # PowerShell 构建 Windows 安装包
+scripts/build-android.sh build     # Linux / WSL 构建 Android APK（需配置 Android SDK / NDK / JDK）
 ```
 
 ### Linux 源码构建与候选打包配置

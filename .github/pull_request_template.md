@@ -38,4 +38,4 @@ External contributors: please open an issue first to align on scope; see LICENSI
 
 - [ ] 没有改版本号 / The version number is unchanged
 - [ ] 没有提交测试书、截图、密钥或本地配置 / No test books, screenshots, keys or local config committed
-- [ ] 新增或修改的界面文字有中英两份 / New UI text has both Chinese and English
+- [ ] 新增或修改的界面文字已补齐简体中文、繁體中文与 English 三语 / New or updated UI text includes all three locales (`zh-CN`, `zh-TW`, `en`)

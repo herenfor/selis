@@ -1,7 +1,7 @@
 /**
  * 统一固定内容进度轴与 Scrubber 状态机（Zen UI）
  *
- * 规范与拓扑参见 docs/tasks/active/progress-scrubber-review.md
+ * 基于书籍会话冻结的结构统计构建单调内容进度轴，与视口实时排版高度解耦。
  */
 
 export type AxisInput = Readonly<{

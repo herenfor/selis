@@ -3,9 +3,6 @@
 //! This is intentionally small: it only arbitrates one already-registered
 //! batch. File copying, staging, Tauri state and persistence live in
 //! `linked_library`.
-//!
-//! See `docs/tasks/active/android-backend-design.md` (not imported by product
-//! code) for the surrounding pipeline.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 

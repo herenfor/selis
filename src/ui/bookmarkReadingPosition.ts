@@ -1,7 +1,7 @@
 /**
  * 统一连续阅读位置与书签阅读线对齐（Zen UI）
  *
- * 规范与拓扑参见 docs/tasks/active/bookmark-scroll-position-handoff.md
+ * 以视口 20% 阅读线作为连续滚动定位与书签落点基准。
  */
 
 export const CONTINUOUS_READING_LINE_RATIO = 0.2;

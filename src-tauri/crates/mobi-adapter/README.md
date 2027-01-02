@@ -1,8 +1,9 @@
 # mobi-adapter
 
 Standalone MOBI6 / KF8 (AZW3) parsing and temporary reading-EPUB adapter.
-This crate is deliberately independent of the application: ER-0141 owns the
-Tauri commands, database/capability versions, routing and UI wiring.
+This crate isolates libmobi parsing and reading-EPUB synthesis behind a safe
+Rust API, while the `src-tauri` host crate owns Tauri commands, capability/state
+routing, and temporary reading-archive lifecycle management.
 
 - Input: a bounded Rust source (regular file, explicit `base + length` window,
   or caller-owned reader). No whole-book JavaScript byte array.
@@ -104,7 +105,7 @@ the stable string, not parse the message.
 - Cancellation/failure drops the destination temporary file. An existing
   destination is replaced only after a fully finalized ZIP passes all budgets.
 - No permanent conversion cache, background service or watch dog is created.
-  The temporary EPUB lifecycle belongs to the caller (ER-0141).
+  The temporary EPUB lifecycle belongs to the caller in `src-tauri`.
 
 ## Large offsets and platform stream boundaries
 
@@ -161,10 +162,9 @@ MOBI_ADAPTER_MOBI6=/path/alice.mobi MOBI_ADAPTER_LARGE_OFFSET=1 \
   cargo test --offline sparse_large_offset_record_uses_64_bit_seek
 ```
 
-Android arm64 (NDK r28c/API 24) was built with the same explicit PIC source
-split as ER-0104. The Windows x64 MSVC build and the Unicode-path/handle run
-were also exercised for this module; see the ER-0140 ledger record for actual
-commands and evidence paths.
+Android arm64 (NDK r28c/API 24) uses an explicit `-fPIC` source split in
+`build.rs` across libmobi and bundled miniz, and the Windows x64 MSVC build
+has been verified with Unicode file paths opened via owned Win32 handles.
 
 ## Known limits
 
@@ -178,10 +178,12 @@ commands and evidence paths.
 - The source and output are read/written through Rust; no second Kindle
   pagination/rendering engine is implemented.
 
-## Integration handoff (ER-0141)
+## Application integration
 
-Add this crate as a path dependency and own the application root `Cargo.toml`/
-`Cargo.lock`, build wiring, format enum, capability version, source/URI
-binding and command/UI routing. Do not edit `vendor/libmobi` or the adapter's
-C ABI here; update the root third-party notice with the `THIRD_PARTY.md`
-content when the dependency actually enters the product.
+Integrated into `src-tauri` as the local path crate
+`mobi-adapter = { path = "crates/mobi-adapter" }` (retaining its own nested
+`[workspace]` boundary for standalone builds and tests) and invoked by
+`src-tauri/src/document_formats/kindle.rs` for MOBI6 / KF8 (AZW3) metadata
+inspection, cover extraction, and temporary reading-EPUB conversion. Root
+third-party notices and the vendored `LGPL-3.0-or-later` license text are
+published in `THIRD_PARTY_LICENSES.md` and `third-party-licenses/LGPL-3.0.txt`.

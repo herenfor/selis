@@ -26,7 +26,6 @@
     "check": "tsx scripts/check-book.ts",
     "mcp:authoring": "tsx integrations/authoring-mcp/server.ts",
     "test:mcp": "node --import tsx --test integrations/authoring-mcp/*.test.ts",
-    "pw-fonts": "node scripts/setup-pw-fonts.mjs",
     "sponsors:sync": "node scripts/sync-sponsors.mjs",
     "sponsors:render": "node scripts/sync-sponsors.mjs --render-only",
     "tauri": "tauri",

@@ -1,9 +1,9 @@
 # SeLis AUR package (candidate)
 
-**Status: candidate only.** This package has not been uploaded to the AUR, no
-package name has been registered, and upstream has no release tag containing
-the Linux host yet (`v0.4.0` predates it and `v0.4.1` is not released). Do not
-treat it as an official download channel.
+**Status: candidate only.** This package has not been uploaded to the AUR and no
+package name has been registered. Upstream releases now include Linux support
+(for example `v1.1.1` and other `vX.Y.Z` tags), while this directory remains an
+unpublished local packaging recipe rather than an official download channel.
 
 The package builds the Linux Core host from source on x86-64. It does not
 download a prebuilt binary and does not modify the application source.
@@ -32,26 +32,27 @@ rely on them).
 
 ## Source archive
 
-Upstream has no release tag that contains the Linux host yet, so the
-`source` field points to a local archive generated from a pinned commit:
+`PKGBUILD` builds from a local `$pkgname-$pkgver.tar.gz` archive whose top-level
+directory is `selis-$pkgver/` (the checked-in `pkgver=0.4.1` and `sha256sums`
+come from the initial Arch build validation snapshot and are not an AUR upload
+manifest).
+
+To build a released upstream tag `vX.Y.Z` (for example `v1.1.1`) or a local
+worktree revision from this repository, export the matching source archive next
+to `PKGBUILD`:
 
 ```bash
-git archive --format=tar --prefix=selis-0.4.1/ \
-  7081619dfae5a12b0ec8b29425d2d5d2f5175548 | gzip -9n > selis-0.4.1.tar.gz
-sha256sum selis-0.4.1.tar.gz
+VER=1.1.1
+git archive --format=tar --prefix="selis-${VER}/" "v${VER}" \
+  | gzip -9n > "packaging/aur/selis-${VER}.tar.gz"
+sha256sum "packaging/aur/selis-${VER}.tar.gz"
 ```
 
-Expected:
-
-```text
-3fe07603ade4b3928a579e5e4a9a3ce7000afdb1d1da7052ee27b63a78d3a1c8  selis-0.4.1.tar.gz
-```
-
-The archive is not part of Git. The checksum in `PKGBUILD` is the checksum of
-this exact archive and is still verified by `makepkg`. It is not an upstream
-download and must not be uploaded as an AUR source. When a release tag with
-Linux support exists, replace `source` with the official tag archive URL,
-update `sha256sums`, and regenerate `.SRCINFO`.
+Then set `pkgver=${VER}` and update `sha256sums` in `PKGBUILD` to the printed
+digest so `makepkg` verifies the generated archive. The `.tar.gz` archive itself
+is not tracked in Git. Before any public AUR submission, replace `source` with
+the official upstream `v$pkgver` tag archive URL, update `sha256sums`, and
+regenerate `.SRCINFO`.
 
 ## Dependencies
 
@@ -76,8 +77,9 @@ Versions observed in the isolated build environment (2026-11-06) include
 
 ## Build and install
 
-In a clean Arch x86-64 environment, put `selis-0.4.1.tar.gz` next to the
-`PKGBUILD` and run:
+In a clean Arch x86-64 environment, place `selis-${pkgver}.tar.gz` (for example
+`selis-1.1.1.tar.gz` after updating `pkgver` and `sha256sums` in `PKGBUILD`)
+next to `PKGBUILD` and run:
 
 ```bash
 makepkg --printsrcinfo > .SRCINFO
@@ -126,10 +128,10 @@ that `%U` passes the path to the app.
   upgrade/removal, the minimum supported Arch snapshot, and any AUR
   publication.
 
-Do not upload this package until a release tag containing the Linux host
-exists, the source URL and checksum point at that release, and a maintainer
-has repeated the build and desktop checks on an Arch desktop with a working
-Rust toolchain.
+Do not upload this package until `pkgver`, `source` and `sha256sums` in
+`PKGBUILD` (and `.SRCINFO`) point at an official upstream release tag archive
+and a maintainer has repeated the build and desktop checks on an Arch desktop
+with a working Rust toolchain.
 
 ## Before publishing
 

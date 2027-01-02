@@ -4,9 +4,9 @@ Upstream: <https://github.com/bfabiszewski/libmobi>
 
 - Version: 0.12 (commit `906274205c11944b628da1c553b255acb1af7c55`)
 - License: LGPL-3.0-or-later, see `COPYING`
-- Source: `src/` is copied from the pinned checkout used by ER-0068/ER-0104
-  (`.development/er0068-platform-probe/source/libmobi-9062742`). The upstream
-  README/AUTHORS/ChangeLog/NEWS are kept for provenance.
+- Source: `src/` is copied from upstream `libmobi` commit
+  `906274205c11944b628da1c553b255acb1af7c55`. The upstream
+  `README.md`/`AUTHORS`/`ChangeLog`/`NEWS` files are kept for provenance.
 - Not copied: upstream build systems, tools, tests and samples. The Rust
   crate's `build.rs` lists the C sources explicitly; only unencrypted reading
   and rawml reconstruction are enabled.
@@ -39,5 +39,4 @@ are not built); the adapter still rejects every non-zero PalmDOC encryption
 value before `mobi_parse_rawml_opt`.
 
 The Linux/Windows/Android build flags are in `../build.rs`. The Android build
-must keep `-fPIC` on every libmobi object and on miniz, as established by
-ER-0104.
+must keep `-fPIC` on every libmobi object and on miniz.

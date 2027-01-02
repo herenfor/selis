@@ -78,11 +78,10 @@ Third-party license texts, notices, and source locations are kept in:
 As a special exception under Section 7 of the GNU General Public License v3.0,
 the copyright holder of original code in SeLis grants permission to link or
 combine the work with the third-party components listed in
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (including, in the
-experimental AI edition, the Live2D Cubism runtime used by
-`pixi-live2d-display`) and to distribute the resulting combination, provided
-that all other requirements of the GNU General Public License v3.0 are met for
-all parts of the work other than those third-party components.
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and to distribute the
+resulting combination, provided that all other requirements of the GNU General
+Public License v3.0 are met for all parts of the work other than those
+third-party components.
 
 ## Alternative licensing
 
@@ -150,10 +149,10 @@ preserved intact:
 - **第三方组件**：本许可证仅适用于 HeRenFor 原创代码，**不改变**任何第三方组件
   原本的许可证与版权归属；完整清单与许可证文本见
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) 与
-  [`third-party-licenses/`](third-party-licenses/)。对于 AI 实验版中列于
-  `THIRD_PARTY_LICENSES.md` 的第三方组件（如 `pixi-live2d-display` 使用的
-  Live2D Cubism 运行时），版权所有者依据 GPL-3.0 第 7 条额外授予与之链接组合的
-  许可例外。
+  [`third-party-licenses/`](third-party-licenses/)。对于列于
+  `THIRD_PARTY_LICENSES.md` 的第三方组件，版权所有者依据 GPL-3.0 第 7 条额外授予
+  与之链接组合并分发该组合作品的许可例外（前提是除上述第三方组件外的其余部分均满足
+  GPL-3.0 的其他全部要求）。
 - **单独授权**：如需将本项目代码用于无法遵守 GPL-3.0 开源义务的场景（如集成进
   商业闭源产品），须另行获得版权所有者的单独书面授权。许可咨询请通过 GitHub 联
   系仓库所有者（<https://github.com/herenfor/selis>）。

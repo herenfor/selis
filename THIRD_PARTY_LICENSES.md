@@ -19,8 +19,6 @@ Each component remains subject to its respective license.
 | QuickJS and quickjs-emscripten (book-script worker) | 0.32.0 JS package | MIT | https://github.com/justjake/quickjs-emscripten |
 | imagesize (remote book image headers) | 0.15.0 | MIT | https://crates.io/crates/imagesize |
 | fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate |
-| pixi.js (AI experimental avatar only) | 6.5.10 | MIT | https://github.com/pixijs/pixijs |
-| pixi-live2d-display (AI experimental avatar only) | 0.4.0 | MIT; bundled Cubism framework has its own license | https://github.com/guansss/pixi-live2d-display |
 | qrcode | 1.5.4 | MIT | https://github.com/soldair/node-qrcode |
 | LXGW WenKai Lite (subsetted WOFF2 under `src/assets/fonts/`) | 1.530 | SIL OFL 1.1 | https://github.com/lxgw/LxgwWenKai-Lite |
 | @tauri-apps/api | 2.13.0 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tauri |
@@ -57,7 +55,7 @@ Each component remains subject to its respective license.
 | SQLite (bundled) | 3.54.1 | Public Domain | https://www.sqlite.org/copyright.html |
 | windows (Windows target) | 0.101.0 / 0.62.2 | MIT OR Apache-2.0 | https://crates.io/crates/windows |
 | webview2-com (Windows target) | 0.39.1 | MIT OR Apache-2.0 | https://crates.io/crates/webview2-com |
-| reqwest (Rust, blocking + rustls) | 0.13.5 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
+| reqwest (Rust, rustls + system-proxy) | 0.13.5 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
 | fs4 (Rust file locks and disk-space checks) | 1.1.1 | MIT OR Apache-2.0 | https://github.com/al8n/fs4 |
 
 The Android target adds `com.journeyapps:zxing-android-embedded:4.3.0`
@@ -72,17 +70,16 @@ selection, and WebView2 native viewport snapshot capture, and are recorded
 under their MIT OR Apache-2.0 terms. This feature adds no GPL dependency. Android system-font enumeration is not
 implemented in this release; only the frontend interface space is reserved.
 
-The optional AI/RAG derived-data store uses `rusqlite` with its bundled SQLite
-feature. `rusqlite` and `libsqlite3-sys` are MIT licensed; the bundled SQLite
-amalgamation is dedicated to the public domain. This does not add a GPL
-dependency or change the license of the project's original code.
+The local library state and full-text search index stores use `rusqlite` with its
+bundled SQLite feature. `rusqlite` and `libsqlite3-sys` are MIT licensed; the
+bundled SQLite amalgamation is dedicated to the public domain.
 
-RAG C-57 directly uses `reqwest` 0.13.5 (`MIT OR Apache-2.0`) for the isolated
-blocking/rustls download worker and `fs4` 1.1.1 (`MIT/Apache-2.0`, recorded here
-as the equivalent dual-license choice) for disk-space checks. The repository
-and license values above were checked against the local crate Cargo metadata.
-Core and AI also use `fs4` for whole-file locks and archive and LAN-transfer
-disk-space checks. This is a direct-dependency notice, not a complete Cargo.lock
+`reqwest` 0.13.5 (`MIT OR Apache-2.0`, with `rustls`) is used for outbound HTTPS
+requests (WebDAV cloud sync, user-configured BYOK AI endpoints, Bangumi metadata
+lookup, and remote book images), and `fs4` 1.1.1 (`MIT OR Apache-2.0`) is used
+for whole-file locks and library, archive, and LAN-transfer disk-space checks.
+The repository and license values above were checked against the local crate
+Cargo metadata. This is a direct-dependency notice, not a complete `Cargo.lock`
 transitive license, copyright, NOTICE, SBOM, or target-platform audit; that
 audit remains explicitly deferred.
 
@@ -107,39 +104,6 @@ Apache-2.0, whose full text is in `third-party-licenses/Apache-2.0.txt`.
 
 The Tauri Android runtime (`tauri-android`) and the Android parts of the
 official dialog, fs and opener plugins are covered by the Tauri rows above.
-
-### C-58B local embedding runtime (AI edition only)
-
-The AI edition adds a local ONNX embedding path. Core never enables the `ai`
-feature, so it does not compile or link any of the following.
-
-| Component | Version | License | Source |
-|---|---:|---|---|
-| ort (Rust bindings) | 2.0.0-rc.15 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
-| ort-sys | 2.0.0-rc.15 | MIT OR Apache-2.0 | https://github.com/pykeio/ort |
-| ONNX Runtime (prebuilt, linked statically) | 1.31.0 | MIT | https://github.com/microsoft/onnxruntime |
-| tokenizers (Rust) | 0.23.2 | Apache-2.0 | https://github.com/huggingface/tokenizers |
-| esaxx-rs (tokenizers backend) | 0.1.10 | Apache-2.0 | https://github.com/Narsil/esaxx-rs |
-
-The Windows DirectML build of ONNX Runtime is fetched at build time by
-`ort-sys` from a hash-pinned Microsoft distribution
-(`https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-pc-windows-msvc+directml.tar.lzma2`,
-SHA-256 `f99aaef23f12986abb05924c944d8433521263ad756b462df762a5a982c98405`, the
-`directml` row of the crate's `build/download/dist.tsv` distribution table) and
-linked statically. `DirectML.dll` is copied next to the executable by the
-`copy-dylibs` feature and is redistributed under Microsoft's DirectML terms;
-it is not open-source software and its redistribution terms must be confirmed
-before any installer ships it. This batch records the dependency and the real
-digest instead of asserting a verified redistribution claim.
-
-The first validated model package is BAAI/bge-small-zh-v1.5 (MIT), used through
-the pinned ONNX conversion in `Xenova/bge-small-zh-v1.5` revision
-`75c43b069aac4d136ba6bc1122f995fedcfd2781` with tokenizer assets from
-`BAAI/bge-small-zh-v1.5` revision
-`7999e1d3359715c523056ef9478215996d62a620`. Model files are not redistributed
-with the application; `scripts/prepare-semantic-model.ps1` downloads them into
-the user's model library and records real SHA-256 digests in the package
-manifest.
 
 ### Bundled dictionary data
 
@@ -254,36 +218,13 @@ from their respective LICENSE files:
 
 ## License texts
 
-### AI-only local Live2D experiment
-
-The experimental renderer uses PixiJS and pixi-live2d-display; their MIT notices
-are preserved in `third-party-licenses/pixi-js-MIT.txt` and
-`third-party-licenses/pixi-live2d-display-MIT.txt`. The latter includes portions
-of the Cubism Web Framework under the
-[Live2D Open Software License](https://www.live2d.com/eula/live2d-open-software-license-agreement_en.html).
-Its notice is preserved in `third-party-licenses/Live2D-Open-Software-License.md`.
-
-Hiyori FREE (the AIRI sample preset, illustrations by Kani Biimu, model by Live2D)
-and Cubism Core are **not MIT assets**. Local experiments may install them in
-`.ai-companion-local/` with the upstream ReadMe and licenses retained. This
-directory is ignored by Git, served only by the AI development server, and never
-copied into any production bundle. No character model or Cubism Core binary is
-included in this source distribution. Core builds do not include the renderer.
-See the [official sample terms](https://www.live2d.com/en/learn/sample/) and
-[SDK license](https://www.live2d.com/en/sdk/license/) before any future distribution.
-
-### Optional AI development runtime
-
-`experiments/companion-harness` has a separate, opt-in dependency graph using
-DSH 0.2.1-rc.3 and `@deepseek-ai/cordis` 4.0.5 under MIT. Package copyright and
-license notices are retained by the package manager. These Node development
-dependencies are not included in Core, Android or the reader's release bundle.
-
 标准许可证全文位于 [`third-party-licenses/`](third-party-licenses/):
 
 - [Apache-2.0.txt](third-party-licenses/Apache-2.0.txt)
 - [MIT.txt](third-party-licenses/MIT.txt)
 - [MPL-2.0.txt](third-party-licenses/MPL-2.0.txt)
+- [LGPL-3.0.txt](third-party-licenses/LGPL-3.0.txt)
+- [OFL-1.1.txt](third-party-licenses/OFL-1.1.txt)
 - [BSD-2-Clause.txt](third-party-licenses/BSD-2-Clause.txt)
 - [BSD-3-Clause.txt](third-party-licenses/BSD-3-Clause.txt)
 - [ISC.txt](third-party-licenses/ISC.txt)
